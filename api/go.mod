@@ -1,6 +1,6 @@
 module github.com/ras251093/hgn-bowls/api
 
-go 1.27.3
+go 1.27.5
 
 tool (
 	github.com/pressly/goose/v3/cmd/goose
