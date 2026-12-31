@@ -18,6 +18,7 @@ const post = (p: Partial<AdminPost>): AdminPost => ({
 	status: "draft",
 	publishedAt: null,
 	updatedAt: "2026-10-30T14:32:00.000000Z",
+	covers: [],
 	...p,
 });
 

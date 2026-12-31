@@ -1,0 +1,39 @@
+---
+/**
+ * PostPhotos: photos in the body of a news post. One photo shows whole, at its own shape;
+ * two or more become a Carousel. Place inside Prose, between the post's paragraphs.
+ * Guide: design-system/components/Carousel.md
+ */
+import { Picture } from "astro:assets";
+import type { ImageMetadata } from "astro";
+import Carousel from "./Carousel.astro";
+import { figureClass } from "./carousel";
+
+interface Props {
+	photos: { src: ImageMetadata | string; alt: string }[];
+}
+
+const { photos } = Astro.props;
+// Prose is at most 720px wide.
+const sizes = "(min-width: 768px) 720px, 100vw";
+const picture = {
+	formats: ["avif", "webp"] as ("avif" | "webp")[],
+	fallbackFormat: "jpg" as const,
+	width: 1000,
+	widths: [480, 720, 1000],
+	sizes,
+	loading: "lazy" as const,
+	class: figureClass.image,
+};
+const [only] = photos;
+---
+
+{
+	photos.length > 1 ? (
+		<Carousel photos={photos} sizes={sizes} />
+	) : only ? (
+		<figure class={figureClass.root}>
+			{typeof only.src === "string" ? <Picture src={only.src} inferSize alt={only.alt} {...picture} /> : <Picture src={only.src} alt={only.alt} {...picture} />}
+		</figure>
+	) : null
+}

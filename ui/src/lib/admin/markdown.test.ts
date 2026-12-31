@@ -15,6 +15,14 @@ describe("editor Markdown", () => {
 		["bullet lists", "- Bring flat shoes\n- Bring a jumper"],
 		["numbered lists", "1. Arrive at 1pm\n2. Play at 2pm"],
 		["quotes", "> Please don't use the green when it's frosty."],
+		[
+			"a photo",
+			"Before.\n\n![Two bowlers on the green](posts/2026/12/01A.jpg)\n\nAfter.",
+		],
+		[
+			"a slideshow",
+			"![One](posts/a.jpg)\n![Two \\[2026\\] \\*best\\*](posts/b.jpg)\n\n## Next",
+		],
 	]) {
 		test(`${name} survive a round trip`, () => {
 			assert.equal(roundTrip(md), md);
@@ -65,5 +73,45 @@ describe("editor Markdown", () => {
 			],
 		};
 		assert.equal(toMarkdown(doc), "One.\n\nTwo.");
+	});
+
+	test("photos are a block of their own, with their descriptions as typed", () => {
+		const doc = fromMarkdown(
+			"![One](posts/a.jpg)\n![Two \\] \\_x\\_](posts/b.jpg)",
+		);
+		assert.deepEqual(doc.content, [
+			{
+				type: "photos",
+				attrs: {
+					photos: [
+						{ key: "posts/a.jpg", alt: "One" },
+						{ key: "posts/b.jpg", alt: "Two ] _x_" },
+					],
+				},
+			},
+		]);
+	});
+
+	test("a description is saved on one line, with Markdown's characters escaped", () => {
+		const doc = {
+			type: "doc",
+			content: [
+				{
+					type: "photos",
+					attrs: {
+						photos: [
+							{
+								key: "posts/a.jpg",
+								alt: " The [new] \\ *green*\nat <dusk> & after ",
+							},
+						],
+					},
+				},
+			],
+		};
+		assert.equal(
+			toMarkdown(doc),
+			"![The \\[new\\] \\\\ \\*green\\* at \\<dusk> \\& after](posts/a.jpg)",
+		);
 	});
 });

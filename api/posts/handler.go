@@ -43,7 +43,7 @@ func (h *Handler) List(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	for i := range ps {
-		h.linkCover(r, &ps[i])
+		h.linkImages(r, &ps[i])
 	}
 	w.Header().Set("Cache-Control", "no-store")
 	writeJSON(w, http.StatusOK, map[string][]Post{"posts": ps})
@@ -62,7 +62,7 @@ func (h *Handler) Create(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	w.Header().Set("Location", "/api/admin/posts/"+p.ID)
-	h.linkCover(r, &p)
+	h.linkImages(r, &p)
 	writePost(w, http.StatusCreated, p)
 }
 
@@ -73,7 +73,7 @@ func (h *Handler) Get(w http.ResponseWriter, r *http.Request) {
 		h.fail(w, err)
 		return
 	}
-	h.linkCover(r, &p)
+	h.linkImages(r, &p)
 	writePost(w, http.StatusOK, p)
 }
 
@@ -94,7 +94,7 @@ func (h *Handler) Update(w http.ResponseWriter, r *http.Request) {
 		h.fail(w, err)
 		return
 	}
-	h.linkCover(r, &p)
+	h.linkImages(r, &p)
 	writePost(w, http.StatusOK, p)
 }
 
@@ -153,44 +153,42 @@ func (h *Handler) respondChanged(w http.ResponseWriter, r *http.Request, p *Post
 		}
 	}
 	if p != nil {
-		h.linkCover(r, p)
+		h.linkImages(r, p)
 		w.Header().Set("ETag", etag(*p))
 	}
 	writeJSON(w, http.StatusOK, res)
 }
 
-// linkCover adds a short-lived link to p's cover. If signing fails the
-// post goes out without one: an admin can still edit it, just without
-// seeing the picture.
-func (h *Handler) linkCover(r *http.Request, p *Post) {
-	if p.CoverImageKey == nil {
-		return
+// linkImages adds short-lived links to p's photos. A photo whose link
+// can't be signed goes out without one: an admin can still edit the post,
+// just without seeing that picture.
+func (h *Handler) linkImages(r *http.Request, p *Post) {
+	for _, key := range p.Keys() {
+		url, err := h.images.SignedReadURL(r.Context(), key)
+		if err != nil {
+			h.logger.Error("signing image link", "err", err, "post", p.ID, "key", key)
+			continue
+		}
+		if p.ImageURLs == nil {
+			p.ImageURLs = map[string]string{}
+		}
+		p.ImageURLs[key] = url
 	}
-	url, err := h.images.SignedReadURL(r.Context(), *p.CoverImageKey)
-	if err != nil {
-		h.logger.Error("signing cover link", "err", err, "post", p.ID)
-		return
-	}
-	p.CoverURL = &url
 }
 
 // PublicPost is a published post as the site build reads it.
 type PublicPost struct {
-	ID          string `json:"id"`
-	Slug        string `json:"slug"`
-	Title       string `json:"title"`
-	Description string `json:"description"`
-	BodyMd      string `json:"bodyMd"`
-	Cover       *Cover `json:"cover"`
-	PublishedAt string `json:"publishedAt"`
-	UpdatedAt   string `json:"updatedAt"`
-}
-
-// Cover is a post's cover image: a link valid for an hour, and its alt text.
-type Cover struct {
-	Key string `json:"key"`
-	URL string `json:"url"`
-	Alt string `json:"alt"`
+	ID          string  `json:"id"`
+	Slug        string  `json:"slug"`
+	Title       string  `json:"title"`
+	Description string  `json:"description"`
+	BodyMd      string  `json:"bodyMd"`
+	Covers      []Photo `json:"covers"`
+	// Images links the key of every cover and body photo to a copy valid
+	// for an hour.
+	Images      map[string]string `json:"images"`
+	PublishedAt string            `json:"publishedAt"`
+	UpdatedAt   string            `json:"updatedAt"`
 }
 
 // Published serves GET /api/posts for the site build.
@@ -204,6 +202,7 @@ func (h *Handler) Published(w http.ResponseWriter, r *http.Request) {
 	for _, p := range ps {
 		pp := PublicPost{
 			ID: p.ID, Title: p.Title, Description: p.Description, BodyMd: p.BodyMd, UpdatedAt: p.UpdatedAt,
+			Covers: p.Covers, Images: map[string]string{},
 		}
 		if p.Slug != nil {
 			pp.Slug = *p.Slug
@@ -211,18 +210,15 @@ func (h *Handler) Published(w http.ResponseWriter, r *http.Request) {
 		if p.PublishedAt != nil {
 			pp.PublishedAt = *p.PublishedAt
 		}
-		if p.CoverImageKey != nil {
+		for _, key := range p.Keys() {
 			// Failing the whole list is safer than a build quietly dropping
 			// images: a failed build leaves the current site up.
-			url, err := h.images.SignedReadURL(r.Context(), *p.CoverImageKey)
+			url, err := h.images.SignedReadURL(r.Context(), key)
 			if err != nil {
 				h.fail(w, err)
 				return
 			}
-			pp.Cover = &Cover{Key: *p.CoverImageKey, URL: url}
-			if p.CoverAlt != nil {
-				pp.Cover.Alt = *p.CoverAlt
-			}
+			pp.Images[key] = url
 		}
 		out = append(out, pp)
 	}

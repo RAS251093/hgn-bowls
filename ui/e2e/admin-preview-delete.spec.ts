@@ -17,9 +17,10 @@ const stored = {
 	description: "The green opens for the season.",
 	bodyMd:
 		"We opened the green.\n\n## How it went\n\nIt was **sunny**.\n\n<script>window.hacked = 1</script>",
-	coverImageKey: "posts/01COVER.jpg",
-	coverAlt: "Two bowlers on the green",
-	coverUrl: "https://storage.test/posts/01COVER.jpg?sig",
+	covers: [{ key: "posts/01COVER.jpg", alt: "Two bowlers on the green" }],
+	imageUrls: {
+		"posts/01COVER.jpg": "https://storage.test/posts/01COVER.jpg?sig",
+	} as Record<string, string>,
 	status: "published",
 	publishedAt: "2025-04-05T09:00:00.000000Z",
 	updatedAt: "2025-04-05T09:00:00.000000Z",
@@ -112,15 +113,51 @@ test("a post without a cover previews with the club photo", async ({
 	await stubAuth0(page);
 	await stubApi(page, {
 		...stored,
-		coverImageKey: null,
-		coverAlt: null,
-		coverUrl: undefined,
+		covers: [],
+		imageUrls: {},
 	});
 	await openPost(page);
 	await page.getByRole("button", { name: "Preview" }).click();
 	const cover = preview(page).locator("img");
 	await expect(cover).toHaveAttribute("src", /two-crown-green-bowls/);
 	await expect(cover).toHaveAttribute("alt", "");
+});
+
+test("Preview shows several covers as a slideshow, and the post's photos", async ({
+	page,
+}) => {
+	await stubAuth0(page);
+	const url = (k: string) => `https://storage.test/posts/${k}.jpg?sig`;
+	await stubApi(page, {
+		...stored,
+		covers: [
+			{ key: "posts/c1.jpg", alt: "The green" },
+			{ key: "posts/c2.jpg", alt: "The clubhouse" },
+		],
+		bodyMd:
+			"Intro.\n\n![The trophy](posts/b1.jpg)\n\nMiddle.\n\n![One](posts/b2.jpg)\n![Two](posts/b3.jpg)",
+		imageUrls: Object.fromEntries(
+			["c1", "c2", "b1", "b2", "b3"].map((k) => [`posts/${k}.jpg`, url(k)]),
+		),
+	});
+	await openPost(page);
+	await page.getByRole("button", { name: "Preview" }).click();
+
+	const slideshows = preview(page).locator("[data-carousel]");
+	await expect(slideshows).toHaveCount(2);
+	const covers = slideshows.first();
+	await expect(covers.getByRole("img", { name: "The green" })).toHaveAttribute(
+		"src",
+		url("c1"),
+	);
+	await expect(covers).toContainText("Photo 1 of 2");
+	await covers.getByRole("button", { name: "Next photo" }).click();
+	await expect(covers).toContainText("Photo 2 of 2");
+
+	await expect(
+		preview(page).locator("figure").getByRole("img", { name: "The trophy" }),
+	).toHaveAttribute("src", url("b1"));
+	await expect(slideshows.nth(1)).toContainText("Photo 1 of 2");
 });
 
 test("Delete post removes it at once and offers Undo", async ({ page }) => {

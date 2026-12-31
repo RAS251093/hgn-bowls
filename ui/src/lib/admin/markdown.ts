@@ -1,13 +1,15 @@
 // What the post editor can hold, and its conversion to and from the
 // Markdown the API stores. Admins only ever see rich text: subheadings,
-// bold, italic, links, lists and quotes, which is everything the site's
-// renderer (src/lib/markdown.ts) shows for them.
+// bold, italic, links, lists, quotes and photos, which is everything the
+// site's renderer (src/lib/markdown.ts) shows for them.
 import type { AnyExtension, JSONContent } from "@tiptap/core";
 import { MarkdownManager } from "@tiptap/markdown";
 import StarterKit from "@tiptap/starter-kit";
 import { youtubeVideo } from "../youtube.ts";
+import { Photos, type PhotosViewOptions } from "./photos-node.ts";
 
-export function editorExtensions(): AnyExtension[] {
+/** photos shows photo blocks in the editor; leave it out to only read and write Markdown. */
+export function editorExtensions(photos?: PhotosViewOptions): AnyExtension[] {
 	return [
 		StarterKit.configure({
 			heading: { levels: [2, 3] }, // the post title is the page's h1
@@ -24,6 +26,7 @@ export function editorExtensions(): AnyExtension[] {
 				defaultProtocol: "https",
 			},
 		}),
+		Photos.configure({ view: photos ?? null }),
 	];
 }
 

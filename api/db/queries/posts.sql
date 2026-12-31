@@ -1,10 +1,9 @@
 -- name: CreatePost :exec
 INSERT INTO posts (
-    id, title, description, body_md, cover_image_key, cover_alt,
+    id, title, description, body_md, covers,
     status, created_at, updated_at, created_by, updated_by
 ) VALUES (
-    sqlc.arg(id), sqlc.arg(title), sqlc.arg(description), sqlc.arg(body_md),
-    sqlc.narg(cover_image_key), sqlc.narg(cover_alt),
+    sqlc.arg(id), sqlc.arg(title), sqlc.arg(description), sqlc.arg(body_md), sqlc.arg(covers),
     'draft', sqlc.arg(now), sqlc.arg(now), sqlc.arg(user_id), sqlc.arg(user_id)
 );
 
@@ -24,8 +23,7 @@ UPDATE posts SET
     title = sqlc.arg(title),
     description = sqlc.arg(description),
     body_md = sqlc.arg(body_md),
-    cover_image_key = sqlc.narg(cover_image_key),
-    cover_alt = sqlc.narg(cover_alt),
+    covers = sqlc.arg(covers),
     published_at = COALESCE(sqlc.narg(published_at), published_at),
     updated_at = sqlc.arg(now),
     updated_by = sqlc.arg(user_id)
@@ -60,11 +58,10 @@ SELECT EXISTS (SELECT 1 FROM posts WHERE slug = sqlc.arg(slug)) AS taken;
 -- Adds an already-published post from the old site, keeping its slug and
 -- date. A slug that is already taken is left alone, so reruns are safe.
 INSERT INTO posts (
-    id, slug, title, description, body_md, cover_image_key, cover_alt,
+    id, slug, title, description, body_md, covers,
     status, published_at, created_at, updated_at, created_by, updated_by
 ) VALUES (
-    sqlc.arg(id), sqlc.arg(slug), sqlc.arg(title), sqlc.arg(description), sqlc.arg(body_md),
-    sqlc.narg(cover_image_key), sqlc.narg(cover_alt),
+    sqlc.arg(id), sqlc.arg(slug), sqlc.arg(title), sqlc.arg(description), sqlc.arg(body_md), sqlc.arg(covers),
     'published', sqlc.arg(published_at), sqlc.arg(now), sqlc.arg(now), sqlc.arg(user_id), sqlc.arg(user_id)
 )
 ON CONFLICT (slug) DO NOTHING;
@@ -79,11 +76,11 @@ SELECT COUNT(*) FROM posts;
 -- name: RestorePostRow :exec
 -- Puts back a post exactly as a backup holds it.
 INSERT INTO posts (
-    id, slug, title, description, body_md, cover_image_key, cover_alt, status,
+    id, slug, title, description, body_md, covers, status,
     published_at, created_at, updated_at, created_by, updated_by, deleted_at
 ) VALUES (
     sqlc.arg(id), sqlc.narg(slug), sqlc.arg(title), sqlc.arg(description), sqlc.arg(body_md),
-    sqlc.narg(cover_image_key), sqlc.narg(cover_alt), sqlc.arg(status),
+    sqlc.arg(covers), sqlc.arg(status),
     sqlc.narg(published_at), sqlc.arg(created_at), sqlc.arg(updated_at),
     sqlc.arg(created_by), sqlc.arg(updated_by), sqlc.narg(deleted_at)
 );

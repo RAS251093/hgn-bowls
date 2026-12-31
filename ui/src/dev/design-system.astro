@@ -7,12 +7,14 @@ import walking from "../assets/hough-green-park-bowls-club-bowling-game.jpg";
 import bowls from "../assets/two-crown-green-bowls.jpg";
 import Button from "../components/ui/Button.astro";
 import Callout from "../components/ui/Callout.astro";
+import Carousel from "../components/ui/Carousel.astro";
 import EventList from "../components/ui/EventList.astro";
 import Faq from "../components/ui/Faq.astro";
 import Field from "../components/ui/Field.astro";
 import Hero from "../components/ui/Hero.astro";
 import MembershipCard from "../components/ui/MembershipCard.astro";
 import NewsCard from "../components/ui/NewsCard.astro";
+import PostPhotos from "../components/ui/PostPhotos.astro";
 import PostRow from "../components/ui/PostRow.astro";
 import Prose from "../components/ui/Prose.astro";
 import SiteFooter from "../components/ui/SiteFooter.astro";
@@ -152,9 +154,24 @@ const section = "mx-auto flex max-w-content flex-col gap-8 px-6 py-16";
 					<p>[Further paragraphs. Links look <a href="#">like this</a>.]</p>
 					<ul><li>[A list item]</li><li>[Another list item]</li></ul>
 					<blockquote><p>[A pull quote from a member]</p><footer>[Member's name]</footer></blockquote>
+					<PostPhotos photos={[{ src: bowling, alt: "[A photo in the post, shown whole]" }]} />
+					<p>[Two or more photos in a row show as a slideshow.]</p>
+					<PostPhotos photos={[{ src: walking, alt: "[First photo]" }, { src: bowls, alt: "[Second photo]" }]} />
 				</Prose>
+			</section>
+
+			<section class={section} aria-labelledby="carousel">
+				<h2 id="carousel" class="m-0 text-heading-xl text-primary">Cover slideshow</h2>
+				<div class="max-w-[1000px]">
+					<Carousel variant="cover" sizes="1000px" photos={[{ src: walking, alt: "[First cover]" }, { src: bowling, alt: "[Second cover]" }, { src: bowls, alt: "[Third cover]" }]} />
+				</div>
 			</section>
 		</main>
 		<SiteFooter />
+		<script>
+			import { enhanceCarousels } from "../components/ui/carousel";
+
+			enhanceCarousels();
+		</script>
 	</body>
 </html>

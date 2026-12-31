@@ -133,7 +133,7 @@ func TestCreateAndGet(t *testing.T) {
 		t.Fatalf("status = %d, body %s", r.status, r.body)
 	}
 	want := Post{
-		ID: "p1", Title: "Open day", Description: "Come along", BodyMd: "**Hi**", Status: "draft",
+		ID: "p1", Title: "Open day", Description: "Come along", BodyMd: "**Hi**", Covers: []Photo{}, Status: "draft",
 		CreatedAt: "2026-04-01T09:00:01.000000Z", UpdatedAt: "2026-04-01T09:00:01.000000Z",
 		CreatedBy: "auth0|alice", UpdatedBy: "auth0|alice",
 	}
@@ -188,7 +188,7 @@ func TestCreateRejectsBadInput(t *testing.T) {
 func TestUpdate(t *testing.T) {
 	e := newEnv(t)
 	p := e.create("First")
-	body := `{"title":"Second","bodyMd":"b","coverImageKey":"posts/2026/04/x.jpg","coverAlt":"A green"}`
+	body := `{"title":"Second","bodyMd":"b","covers":[{"key":"posts/2026/04/x.jpg","alt":"A green"}]}`
 
 	if r := e.do("PUT", "/api/admin/posts/p1", body); r.status != http.StatusPreconditionRequired {
 		t.Errorf("no If-Match: %d, want 428", r.status)
@@ -199,7 +199,7 @@ func TestUpdate(t *testing.T) {
 		t.Fatalf("update: %d %s", r.status, r.body)
 	}
 	updated := decodeAs[Post](t, r)
-	if updated.Title != "Second" || *updated.CoverAlt != "A green" || updated.UpdatedAt == p.UpdatedAt {
+	if updated.Title != "Second" || len(updated.Covers) != 1 || updated.Covers[0].Alt != "A green" || updated.UpdatedAt == p.UpdatedAt {
 		t.Errorf("updated = %+v", updated)
 	}
 	if r.header.Get("ETag") != etag(updated) {
@@ -332,7 +332,7 @@ func TestDeleteAndRestore(t *testing.T) {
 func TestListAndPublished(t *testing.T) {
 	e := newEnv(t)
 	e.create("Draft")
-	e.do("POST", "/api/admin/posts", `{"title":"With cover","coverImageKey":"posts/2026/04/x.jpg","coverAlt":"The green"}`)
+	e.do("POST", "/api/admin/posts", `{"title":"With cover","bodyMd":"![A rink](posts/2026/04/y.jpg)","covers":[{"key":"posts/2026/04/x.jpg","alt":"The green"}]}`)
 	e.do("POST", "/api/admin/posts/p2/publish", "")
 
 	all := decodeAs[struct{ Posts []Post }](t, e.do("GET", "/api/admin/posts", ""))
@@ -343,8 +343,12 @@ func TestListAndPublished(t *testing.T) {
 	r := e.do("GET", "/api/posts", "")
 	pub := decodeAs[struct{ Posts []PublicPost }](t, r)
 	want := []PublicPost{{
-		ID: "p2", Slug: "with-cover", Title: "With cover",
-		Cover:       &Cover{Key: "posts/2026/04/x.jpg", URL: "https://storage.example/posts/2026/04/x.jpg?sig", Alt: "The green"},
+		ID: "p2", Slug: "with-cover", Title: "With cover", BodyMd: "![A rink](posts/2026/04/y.jpg)",
+		Covers: []Photo{{Key: "posts/2026/04/x.jpg", Alt: "The green"}},
+		Images: map[string]string{
+			"posts/2026/04/x.jpg": "https://storage.example/posts/2026/04/x.jpg?sig",
+			"posts/2026/04/y.jpg": "https://storage.example/posts/2026/04/y.jpg?sig",
+		},
 		PublishedAt: "2026-04-01T09:00:03.000000Z", UpdatedAt: "2026-04-01T09:00:03.000000Z",
 	}}
 	if diff := cmp.Diff(want, pub.Posts); diff != "" {
@@ -359,7 +363,7 @@ func TestListAndPublished(t *testing.T) {
 
 func TestPublishedFailsWhenSigningFails(t *testing.T) {
 	e := newEnv(t)
-	e.do("POST", "/api/admin/posts", `{"title":"t","coverImageKey":"posts/x.jpg","coverAlt":"a"}`)
+	e.do("POST", "/api/admin/posts", `{"title":"t","bodyMd":"![a](posts/x.jpg)"}`)
 	e.do("POST", "/api/admin/posts/p1/publish", "")
 	e.images.err = errors.New("no signing rights")
 	if r := e.do("GET", "/api/posts", ""); r.status != 500 {
@@ -376,36 +380,37 @@ func TestStoreErrorIs500(t *testing.T) {
 	}
 }
 
-// The editor and the list show the cover, so admin responses carry a
-// short-lived link to it. Signing trouble mustn't stop anyone editing.
-func TestAdminResponsesLinkTheCover(t *testing.T) {
+// The editor and the list show the photos, so admin responses carry
+// short-lived links to them. Signing trouble mustn't stop anyone editing.
+func TestAdminResponsesLinkThePhotos(t *testing.T) {
 	e := newEnv(t)
-	const url = "https://storage.example/posts/2026/04/x.jpg?sig"
-	created := e.do("POST", "/api/admin/posts", `{"title":"With cover","coverImageKey":"posts/2026/04/x.jpg","coverAlt":"The green"}`)
-	e.create("No cover")
+	const (
+		cover = "https://storage.example/posts/2026/04/x.jpg?sig"
+		body  = "https://storage.example/posts/2026/04/y.jpg?sig"
+	)
+	post := `{"title":"With photos","bodyMd":"![A rink](posts/2026/04/y.jpg)","covers":[{"key":"posts/2026/04/x.jpg","alt":"The green"}]}`
+	created := e.do("POST", "/api/admin/posts", post)
+	e.create("No photos")
 
-	if got := decodeAs[Post](t, created).CoverURL; got == nil || *got != url {
-		t.Errorf("create: coverUrl = %v, want %s", got, url)
+	linked := func(what string, p Post) {
+		t.Helper()
+		want := map[string]string{"posts/2026/04/x.jpg": cover, "posts/2026/04/y.jpg": body}
+		if diff := cmp.Diff(want, p.ImageURLs); diff != "" {
+			t.Errorf("%s: imageUrls (-want +got):\n%s", what, diff)
+		}
 	}
-	if got := decodeAs[Post](t, e.do("GET", "/api/admin/posts/p1", "")).CoverURL; got == nil || *got != url {
-		t.Errorf("get: coverUrl = %v, want %s", got, url)
-	}
-	updated := e.do("PUT", "/api/admin/posts/p1", `{"title":"With cover","coverImageKey":"posts/2026/04/x.jpg","coverAlt":"The green"}`,
-		"If-Match", created.header.Get("ETag"))
-	if got := decodeAs[Post](t, updated).CoverURL; got == nil || *got != url {
-		t.Errorf("update: coverUrl = %v, want %s", got, url)
-	}
+	linked("create", decodeAs[Post](t, created))
+	linked("get", decodeAs[Post](t, e.do("GET", "/api/admin/posts/p1", "")))
+	linked("update", decodeAs[Post](t, e.do("PUT", "/api/admin/posts/p1", post, "If-Match", created.header.Get("ETag"))))
 
 	list := decodeAs[struct{ Posts []Post }](t, e.do("GET", "/api/admin/posts", "")).Posts
-	links := map[string]*string{}
+	byTitle := map[string]Post{}
 	for _, p := range list {
-		links[p.Title] = p.CoverURL
+		byTitle[p.Title] = p
 	}
-	if got := links["With cover"]; got == nil || *got != url {
-		t.Errorf("list: coverUrl = %v, want %s", got, url)
-	}
-	if got := links["No cover"]; got != nil {
-		t.Errorf("list: a post without a cover has coverUrl %q", *got)
+	linked("list", byTitle["With photos"])
+	if got := byTitle["No photos"].ImageURLs; got != nil {
+		t.Errorf("list: a post without photos has imageUrls %v", got)
 	}
 
 	e.images.err = errors.New("no signing rights")
@@ -413,7 +418,7 @@ func TestAdminResponsesLinkTheCover(t *testing.T) {
 	if r.status != http.StatusOK {
 		t.Fatalf("get with signing failing: status %d, want 200", r.status)
 	}
-	if p := decodeAs[Post](t, r); p.CoverURL != nil || p.CoverImageKey == nil {
-		t.Errorf("get with signing failing: coverUrl %v, key %v; want no link but the key kept", p.CoverURL, p.CoverImageKey)
+	if p := decodeAs[Post](t, r); p.ImageURLs != nil || len(p.Covers) != 1 {
+		t.Errorf("get with signing failing: imageUrls %v, covers %v; want no links but the cover kept", p.ImageURLs, p.Covers)
 	}
 }

@@ -4,9 +4,11 @@ package posts
 
 import (
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"maps"
+	"regexp"
 	"slices"
 	"strings"
 	"time"
@@ -43,35 +45,47 @@ const (
 	maxDescription = 300
 	maxAlt         = 300
 	maxBody        = 100_000
+	// maxCovers keeps the header slideshow short enough to look through.
+	maxCovers = 10
+	// maxBodyPhotos bounds how many links the API signs for one post.
+	maxBodyPhotos = 50
 )
+
+// Photo is an uploaded picture: its object name in Cloud Storage and a
+// description for people who can't see it.
+type Photo struct {
+	Key string `json:"key"`
+	Alt string `json:"alt"`
+}
 
 // Post is a post as the admin editor sees it.
 type Post struct {
-	ID            string  `json:"id"`
-	Slug          *string `json:"slug"`
-	Title         string  `json:"title"`
-	Description   string  `json:"description"`
-	BodyMd        string  `json:"bodyMd"`
-	CoverImageKey *string `json:"coverImageKey"`
-	CoverAlt      *string `json:"coverAlt"`
-	Status        string  `json:"status"`
-	PublishedAt   *string `json:"publishedAt"`
-	CreatedAt     string  `json:"createdAt"`
-	UpdatedAt     string  `json:"updatedAt"`
-	CreatedBy     string  `json:"createdBy"`
-	UpdatedBy     string  `json:"updatedBy"`
-	// CoverURL is a link to the cover valid for an hour, for the editor and
-	// the list to show it. Set by the handler; never stored.
-	CoverURL *string `json:"coverUrl,omitempty"`
+	ID          string  `json:"id"`
+	Slug        *string `json:"slug"`
+	Title       string  `json:"title"`
+	Description string  `json:"description"`
+	BodyMd      string  `json:"bodyMd"`
+	// Covers are the photos at the top of the post, in order: one shows on
+	// its own, two or more as a slideshow. Empty means the club's photo.
+	Covers      []Photo `json:"covers"`
+	Status      string  `json:"status"`
+	PublishedAt *string `json:"publishedAt"`
+	CreatedAt   string  `json:"createdAt"`
+	UpdatedAt   string  `json:"updatedAt"`
+	CreatedBy   string  `json:"createdBy"`
+	UpdatedBy   string  `json:"updatedBy"`
+	// ImageURLs links each cover and body photo's key to a copy valid for
+	// an hour, for the editor and the list to show them. Set by the
+	// handler; never stored.
+	ImageURLs map[string]string `json:"imageUrls,omitempty"`
 }
 
 // Draft is what an admin sends when creating or saving a post.
 type Draft struct {
-	Title         string  `json:"title"`
-	Description   string  `json:"description"`
-	BodyMd        string  `json:"bodyMd"`
-	CoverImageKey *string `json:"coverImageKey"`
-	CoverAlt      *string `json:"coverAlt"`
+	Title       string  `json:"title"`
+	Description string  `json:"description"`
+	BodyMd      string  `json:"bodyMd"`
+	Covers      []Photo `json:"covers"`
 	// PublishedAt changes the shown publish date. Only used when saving;
 	// leaving it out keeps the current date.
 	PublishedAt *string `json:"publishedAt"`
@@ -82,8 +96,6 @@ func (d *Draft) Validate() error {
 	fields := map[string]string{}
 	d.Title = strings.TrimSpace(d.Title)
 	d.Description = strings.TrimSpace(d.Description)
-	d.CoverImageKey = trimmedOrNil(d.CoverImageKey)
-	d.CoverAlt = trimmedOrNil(d.CoverAlt)
 	d.PublishedAt = trimmedOrNil(d.PublishedAt)
 
 	switch n := utf8.RuneCountInString(d.Title); {
@@ -97,21 +109,18 @@ func (d *Draft) Validate() error {
 	}
 	if utf8.RuneCountInString(d.BodyMd) > maxBody {
 		fields["bodyMd"] = "The post is too long"
+	} else if msg := checkPhotos(BodyPhotos(d.BodyMd), maxBodyPhotos, "photo %d in the post"); msg != "" {
+		fields["bodyMd"] = msg
 	}
-	if d.CoverImageKey != nil {
-		key := *d.CoverImageKey
-		if !strings.HasPrefix(key, "posts/") || strings.Contains(key, "..") {
-			fields["coverImageKey"] = "Upload the cover image again"
-		}
-		if d.CoverAlt == nil {
-			fields["coverAlt"] = "Describe the cover image for people who can't see it"
-		}
+	if d.Covers == nil {
+		d.Covers = []Photo{}
 	}
-	if d.CoverAlt != nil && utf8.RuneCountInString(*d.CoverAlt) > maxAlt {
-		fields["coverAlt"] = fmt.Sprintf("Keep the description to %d characters or fewer", maxAlt)
+	for i := range d.Covers {
+		d.Covers[i].Key = strings.TrimSpace(d.Covers[i].Key)
+		d.Covers[i].Alt = strings.TrimSpace(d.Covers[i].Alt)
 	}
-	if d.CoverImageKey == nil {
-		d.CoverAlt = nil
+	if msg := checkPhotos(d.Covers, maxCovers, "cover photo %d"); msg != "" {
+		fields["covers"] = msg
 	}
 	if d.PublishedAt != nil {
 		t, err := time.Parse(time.RFC3339, *d.PublishedAt)
@@ -126,6 +135,69 @@ func (d *Draft) Validate() error {
 		return &ValidationError{Fields: fields}
 	}
 	return nil
+}
+
+// checkPhotos returns what to fix first in photos, or "" if nothing.
+// name describes the nth photo (from 1) for the message.
+func checkPhotos(photos []Photo, most int, name string) string {
+	if len(photos) > most {
+		return fmt.Sprintf("Use %d photos or fewer", most)
+	}
+	for i, p := range photos {
+		which := fmt.Sprintf(name, i+1)
+		switch {
+		case !ValidKey(p.Key):
+			return "Upload " + which + " again"
+		case p.Alt == "":
+			return "Describe " + which + " for people who can't see it"
+		case utf8.RuneCountInString(p.Alt) > maxAlt:
+			return fmt.Sprintf("Keep the description of %s to %d characters or fewer", which, maxAlt)
+		}
+	}
+	return ""
+}
+
+// ValidKey reports whether key names an uploaded post image.
+func ValidKey(key string) bool {
+	return strings.HasPrefix(key, keyPrefix) && !strings.Contains(key, "..") &&
+		!strings.ContainsAny(key, " \t\n()<>")
+}
+
+// keyPrefix starts the object name of every uploaded image (media.Bucket).
+const keyPrefix = "posts/"
+
+// markdownImage matches an image as the editor writes it: ![alt](key).
+var markdownImage = regexp.MustCompile(`!\[((?:\\.|[^\\\]])*)\]\(([^()\s]*)\)`)
+
+// escaped matches a backslash escape in Markdown.
+var escaped = regexp.MustCompile(`\\([!-/:-@\[-` + "`" + `{-~])`)
+
+// BodyPhotos returns the uploaded photos a post's Markdown shows, in
+// order. Images from elsewhere (an address with a scheme, as old posts
+// have) aren't uploads, so they're left out.
+func BodyPhotos(markdown string) []Photo {
+	var photos []Photo
+	for _, m := range markdownImage.FindAllStringSubmatch(markdown, -1) {
+		if !strings.HasPrefix(m[2], keyPrefix) {
+			continue
+		}
+		alt := strings.TrimSpace(escaped.ReplaceAllString(m[1], "$1"))
+		photos = append(photos, Photo{Key: m[2], Alt: alt})
+	}
+	return photos
+}
+
+// Keys returns every image key p shows, covers first, without repeats.
+func (p Post) Keys() []string {
+	var keys []string
+	for _, c := range p.Covers {
+		keys = append(keys, c.Key)
+	}
+	for _, b := range BodyPhotos(p.BodyMd) {
+		keys = append(keys, b.Key)
+	}
+	slices.Sort(keys)
+	return slices.Compact(keys)
 }
 
 // timeLayout is fixed width, so stored times sort as text and two saves in
@@ -145,22 +217,46 @@ func trimmedOrNil(s *string) *string {
 	return &t
 }
 
-func fromRow(p db.Post) Post {
-	return Post{
-		ID:            p.ID,
-		Slug:          ptr(p.Slug),
-		Title:         p.Title,
-		Description:   p.Description,
-		BodyMd:        p.BodyMd,
-		CoverImageKey: ptr(p.CoverImageKey),
-		CoverAlt:      ptr(p.CoverAlt),
-		Status:        p.Status,
-		PublishedAt:   ptr(p.PublishedAt),
-		CreatedAt:     p.CreatedAt,
-		UpdatedAt:     p.UpdatedAt,
-		CreatedBy:     p.CreatedBy,
-		UpdatedBy:     p.UpdatedBy,
+func fromRow(p db.Post) (Post, error) {
+	covers, err := ParseCovers(p.Covers)
+	if err != nil {
+		return Post{}, fmt.Errorf("post %s: %w", p.ID, err)
 	}
+	return Post{
+		ID:          p.ID,
+		Slug:        ptr(p.Slug),
+		Title:       p.Title,
+		Description: p.Description,
+		BodyMd:      p.BodyMd,
+		Covers:      covers,
+		Status:      p.Status,
+		PublishedAt: ptr(p.PublishedAt),
+		CreatedAt:   p.CreatedAt,
+		UpdatedAt:   p.UpdatedAt,
+		CreatedBy:   p.CreatedBy,
+		UpdatedBy:   p.UpdatedBy,
+	}, nil
+}
+
+// ParseCovers reads the covers column.
+func ParseCovers(s string) ([]Photo, error) {
+	covers := []Photo{}
+	if err := json.Unmarshal([]byte(s), &covers); err != nil {
+		return nil, fmt.Errorf("read covers: %w", err)
+	}
+	return covers, nil
+}
+
+// CoversJSON is covers as the covers column holds them.
+func CoversJSON(covers []Photo) string {
+	if covers == nil {
+		covers = []Photo{}
+	}
+	b, err := json.Marshal(covers)
+	if err != nil {
+		panic(err) // can't happen: Photo is two strings
+	}
+	return string(b)
 }
 
 func ptr(s sql.NullString) *string {

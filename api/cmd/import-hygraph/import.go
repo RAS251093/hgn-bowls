@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/ras251093/hgn-bowls/api/db"
+	"github.com/ras251093/hgn-bowls/api/posts"
 )
 
 // hygraphPost is a post as the old site's Hygraph schema holds it. The
@@ -187,20 +188,18 @@ func (im *importer) importPost(ctx context.Context, p hygraphPost) (warnings []s
 	}
 
 	id := im.newID()
-	var coverKey, coverAlt sql.NullString
+	var covers []posts.Photo
 	if len(p.Assets) > 0 {
-		if im.dryRun {
-			coverKey = sql.NullString{String: "posts/" + id, Valid: true}
-		} else {
+		key := "posts/" + id
+		if !im.dryRun {
 			data, contentType, err := im.download(ctx, p.Assets[0].URL)
 			if err != nil {
 				return warnings, fmt.Errorf("cover: %w", err)
 			}
-			key := "posts/" + id + "." + extensions[contentType]
+			key += "." + extensions[contentType]
 			if err := im.images.Put(ctx, key, contentType, data); err != nil {
 				return warnings, fmt.Errorf("cover: upload: %w", err)
 			}
-			coverKey = sql.NullString{String: key, Valid: true}
 		}
 		alt := ""
 		if len(p.AltText) > 0 {
@@ -209,18 +208,18 @@ func (im *importer) importPost(ctx context.Context, p hygraphPost) (warnings []s
 		if alt == "" {
 			warnings = append(warnings, "cover has no alt text; add one in the editor")
 		}
-		coverAlt = sql.NullString{String: alt, Valid: true}
+		covers = []posts.Photo{{Key: key, Alt: alt}}
 	}
 
 	if im.dryRun {
 		fmt.Fprintf(im.log, "would import %s (%s), published %s, cover %t\n",
-			p.Slug, title, published, coverKey.Valid)
+			p.Slug, title, published, len(covers) > 0)
 		return warnings, nil
 	}
 	n, err := im.store.ImportPost(ctx, db.ImportPostParams{
 		ID: id, Slug: sql.NullString{String: p.Slug, Valid: true},
 		Title: title, Description: strings.TrimSpace(p.Description), BodyMd: p.Body.Markdown,
-		CoverImageKey: coverKey, CoverAlt: coverAlt,
+		Covers:      posts.CoversJSON(covers),
 		PublishedAt: sql.NullString{String: published, Valid: true},
 		Now:         im.now().UTC().Format(timeLayout), UserID: importedBy,
 	})

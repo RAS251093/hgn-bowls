@@ -15,18 +15,17 @@ type EventsSnapshot struct {
 }
 
 type Post struct {
-	ID            string
-	Slug          sql.NullString
-	Title         string
-	Description   string
-	BodyMd        string
-	CoverImageKey sql.NullString
-	CoverAlt      sql.NullString
-	Status        string
-	PublishedAt   sql.NullString
-	CreatedAt     string
-	UpdatedAt     string
-	CreatedBy     string
-	UpdatedBy     string
-	DeletedAt     sql.NullString
+	ID          string
+	Slug        sql.NullString
+	Title       string
+	Description string
+	BodyMd      string
+	Status      string
+	PublishedAt sql.NullString
+	CreatedAt   string
+	UpdatedAt   string
+	CreatedBy   string
+	UpdatedBy   string
+	DeletedAt   sql.NullString
+	Covers      string
 }

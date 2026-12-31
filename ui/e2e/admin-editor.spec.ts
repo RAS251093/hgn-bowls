@@ -12,9 +12,10 @@ const stored = {
 	title: "Opening day",
 	description: "The green opens for the season.",
 	bodyMd: "We opened the green.\n\n## How it went\n\nIt was **sunny**.",
-	coverImageKey: "posts/01COVER.jpg",
-	coverAlt: "Two bowlers on the green",
-	coverUrl: "https://storage.test/posts/01COVER.jpg?sig",
+	covers: [{ key: "posts/01COVER.jpg", alt: "Two bowlers on the green" }],
+	imageUrls: {
+		"posts/01COVER.jpg": "https://storage.test/posts/01COVER.jpg?sig",
+	} as Record<string, string>,
 	status: "published",
 	publishedAt: "2025-04-05T09:00:00.000000Z",
 	createdAt: "2025-04-05T09:00:00.000000Z",
@@ -25,7 +26,7 @@ interface Saved {
 	method: string;
 	url: string;
 	ifMatch: string | undefined;
-	body: Record<string, string | null>;
+	body: Record<string, unknown>;
 }
 
 // As the real API sends: the browser can only read ETag if it's exposed.
@@ -50,12 +51,15 @@ async function stubApi(
 ) {
 	const saves: Saved[] = [];
 	const uploads: { contentType: string; size: number }[] = [];
+	let uploaded = 0;
 	await page.route("https://api.test/api/admin/uploads", (route) => {
 		uploads.push(route.request().postDataJSON());
+		uploaded++;
 		return route.fulfill({
 			headers: cors,
 			json: {
-				key: "posts/2026/10/01UP.jpg",
+				// A new object name each time, as the API gives.
+				key: `posts/2026/10/01UP${uploaded > 1 ? uploaded : ""}.jpg`,
 				uploadURL: "https://storage.test/upload?sig",
 				headers: {
 					"Content-Type": "image/png",
@@ -184,9 +188,8 @@ test("changes save themselves, as Markdown, with the version they were loaded at
 	expect(saves[0].body.bodyMd).toBe(
 		"We opened the green.\n\n## How it went\n\nIt was **sunny**. Everyone stayed for tea.",
 	);
-	// The cover isn't edited here yet, so it goes back as it came.
-	expect(saves[0].body.coverImageKey).toBe("posts/01COVER.jpg");
-	expect(saves[0].body.coverAlt).toBe("Two bowlers on the green");
+	// The cover isn't edited here, so it goes back as it came.
+	expect(saves[0].body.covers).toEqual(stored.covers);
 
 	// The next save sends the version the last one returned.
 	await page.getByLabel("Headline").fill("Opening day on the green");
@@ -300,7 +303,9 @@ test("limits are shown beside the field, and nothing is saved past them", async 
 		page.getByText("Keep the description to 300 characters or fewer"),
 	).toBeVisible();
 	await page.waitForTimeout(2000);
-	expect(saves.map((s) => s.body.description?.length ?? 0)).not.toContain(301);
+	expect(
+		saves.map((s) => String(s.body.description ?? "").length),
+	).not.toContain(301);
 });
 
 test("if someone else saved the post first, the editor stops and says what to do", async ({
@@ -391,21 +396,27 @@ test("a new post needs no loading, so it shows no placeholders", async ({
 	await expect(page.locator("[data-editor-loading]")).toBeHidden();
 });
 
+const coverPhotos = (page: Page) =>
+	page.getByRole("group", { name: "Cover photos" });
+const png2 = (name: string) => ({ name, mimeType: "image/png", buffer: png });
+
 test("a post's cover is shown with its description", async ({ page }) => {
 	await stubAuth0(page);
 	await stubApi(page);
 	await openPost(page);
-	const cover = page.getByRole("group", { name: "Cover photo" });
+	const cover = coverPhotos(page);
 	await expect(cover.locator("img")).toHaveAttribute(
 		"src",
 		"https://storage.test/posts/01COVER.jpg?sig",
 	);
-	await expect(cover.getByLabel("Describe the photo")).toHaveValue(
+	await expect(cover.getByLabel("Describe the cover photo")).toHaveValue(
 		"Two bowlers on the green",
 	);
 	await expect(
 		cover.getByRole("button", { name: "Remove photo" }),
 	).toBeVisible();
+	// One photo has nowhere to move.
+	await expect(cover.getByRole("button", { name: "Move up" })).toBeHidden();
 });
 
 test("adding a cover uploads it, then asks for a description before saving", async ({
@@ -417,12 +428,8 @@ test("adding a cover uploads it, then asks for a description before saving", asy
 	await page.getByLabel("Headline").fill("Winter league");
 	await expect.poll(() => saves.length).toBe(1);
 
-	const cover = page.getByRole("group", { name: "Cover photo" });
-	await cover.getByLabel("Add a cover photo").setInputFiles({
-		name: "green.png",
-		mimeType: "image/png",
-		buffer: png,
-	});
+	const cover = coverPhotos(page);
+	await cover.getByLabel("Add a cover photo").setInputFiles(png2("green.png"));
 	await expect(cover.locator("img")).toHaveAttribute("src", /^blob:/);
 	expect(saves.uploads[0]).toEqual({
 		contentType: "image/png",
@@ -430,29 +437,69 @@ test("adding a cover uploads it, then asks for a description before saving", asy
 	});
 	await expect.poll(() => saves.uploads.at(-1)?.contentType).toBe("PUT");
 
-	// Not saved until the photo is described.
-	await expect(status(page)).toContainText("Describe the cover photo to save");
+	// Not saved until the photo is described; the cursor is already there.
+	await expect(status(page)).toContainText("Describe every photo to save");
 	expect(saves).toHaveLength(1);
+	await expect(cover.getByLabel("Describe the cover photo")).toBeFocused();
 
-	await cover.getByLabel("Describe the photo").fill("The green in winter sun");
+	await page.keyboard.type("The green in winter sun");
 	await expect.poll(() => saves.length).toBe(2);
-	expect(saves[1].body).toMatchObject({
-		coverImageKey: "posts/2026/10/01UP.jpg",
-		coverAlt: "The green in winter sun",
-	});
+	expect(saves[1].body.covers).toEqual([
+		{ key: "posts/2026/10/01UP.jpg", alt: "The green in winter sun" },
+	]);
+});
+
+test("two or more covers make a slideshow, in the order the admin puts them", async ({
+	page,
+}) => {
+	await stubAuth0(page);
+	const saves = await stubApi(page);
+	await openPost(page);
+	const cover = coverPhotos(page);
+	await cover
+		.getByLabel("Add more cover photos")
+		.setInputFiles([png2("a.png"), png2("b.png")]);
+	await expect(cover.getByLabel("Describe cover photo 3")).toBeVisible();
+	await cover.getByLabel("Describe cover photo 2").fill("The clubhouse");
+	await cover.getByLabel("Describe cover photo 3").fill("The trophy");
+
+	// The trophy first.
+	const third = cover.getByRole("listitem").nth(2);
+	await third.getByRole("button", { name: "Move up" }).click();
+	await cover
+		.getByRole("listitem")
+		.nth(1)
+		.getByRole("button", { name: "Move up" })
+		.click();
+	await expect(cover.getByLabel("Describe cover photo 1")).toHaveValue(
+		"The trophy",
+	);
+	// At the top it can't go higher, so focus moves to the button that works.
+	await expect(
+		cover
+			.getByRole("listitem")
+			.nth(0)
+			.getByRole("button", { name: "Move down" }),
+	).toBeFocused();
+
+	await expect
+		.poll(() =>
+			(saves.at(-1)?.body.covers as { alt: string }[])?.map((c) => c.alt),
+		)
+		.toEqual(["The trophy", "Two bowlers on the green", "The clubhouse"]);
 });
 
 test("Remove photo takes the cover off the post", async ({ page }) => {
 	await stubAuth0(page);
 	const saves = await stubApi(page);
 	await openPost(page);
-	const cover = page.getByRole("group", { name: "Cover photo" });
+	const cover = coverPhotos(page);
 	await cover.getByRole("button", { name: "Remove photo" }).click();
 
-	await expect(cover.locator("img")).toBeHidden();
-	await expect(cover.getByLabel("Add a cover photo")).toBeAttached();
+	await expect(cover.locator("img")).toHaveCount(0);
+	await expect(cover.getByLabel("Add a cover photo")).toBeFocused();
 	await expect.poll(() => saves.length).toBe(1);
-	expect(saves[0].body).toMatchObject({ coverImageKey: null, coverAlt: null });
+	expect(saves[0].body.covers).toEqual([]);
 });
 
 test("a file that isn't a photo is refused, saying what to choose", async ({
@@ -461,9 +508,8 @@ test("a file that isn't a photo is refused, saying what to choose", async ({
 	await stubAuth0(page);
 	const saves = await stubApi(page);
 	await openPost(page);
-	const cover = page.getByRole("group", { name: "Cover photo" });
-	await cover.getByRole("button", { name: "Remove photo" }).click();
-	await cover.getByLabel("Add a cover photo").setInputFiles({
+	const cover = coverPhotos(page);
+	await cover.getByLabel("Add more cover photos").setInputFiles({
 		name: "minutes.pdf",
 		mimeType: "application/pdf",
 		buffer: Buffer.from("%PDF"),
@@ -480,17 +526,10 @@ test("a failed upload says so and leaves the post as it was", async ({
 	await stubAuth0(page);
 	const saves = await stubApi(page, { storageStatus: 403 });
 	await openPost(page);
-	const cover = page.getByRole("group", { name: "Cover photo" });
-	await cover.getByLabel("Change photo").setInputFiles({
-		name: "green.png",
-		mimeType: "image/png",
-		buffer: png,
-	});
+	const cover = coverPhotos(page);
+	await cover.getByLabel("Add more cover photos").setInputFiles(png2("a.png"));
 	await expect(cover.getByText("The photo didn't upload")).toBeVisible();
-	await expect(cover.locator("img")).toHaveAttribute(
-		"src",
-		"https://storage.test/posts/01COVER.jpg?sig",
-	);
+	await expect(cover.locator("img")).toHaveCount(1);
 	await page.waitForTimeout(2000);
 	expect(saves).toHaveLength(0);
 });
@@ -500,20 +539,20 @@ test("a cover that can't be shown says so, instead of a broken image", async ({
 }) => {
 	await stubAuth0(page);
 	await stubApi(page);
-	// As when the API couldn't sign a link: the key, but no coverUrl.
+	// As when the API couldn't sign a link: the key, but no link.
 	await page.route(`${api}/01LIVE`, (route) =>
 		route.fulfill({
 			headers: { ...cors, ETag: '"01LIVE-v1"' },
-			json: { ...stored, coverUrl: undefined },
+			json: { ...stored, imageUrls: {} },
 		}),
 	);
 	await openPost(page);
-	const cover = page.getByRole("group", { name: "Cover photo" });
+	const cover = coverPhotos(page);
 	await expect(cover.locator("img")).toBeHidden();
 	await expect(cover).toContainText(
-		"This post has a cover photo, but it can't be shown right now.",
+		"This photo can't be shown right now. It's still saved with the post.",
 	);
-	await expect(cover.getByLabel("Describe the photo")).toHaveValue(
+	await expect(cover.getByLabel("Describe the cover photo")).toHaveValue(
 		"Two bowlers on the green",
 	);
 });
@@ -525,11 +564,90 @@ test("a cover link that fails to load says so too", async ({ page }) => {
 		route.fulfill({ status: 403 }),
 	);
 	await openPost(page);
-	const cover = page.getByRole("group", { name: "Cover photo" });
-	await expect(cover).toContainText(
-		"This post has a cover photo, but it can't be shown right now.",
-	);
+	const cover = coverPhotos(page);
+	await expect(cover).toContainText("This photo can't be shown right now.");
 	await expect(cover.locator("img")).toBeHidden();
+});
+
+test("Photos in the toolbar adds photos where the cursor is, each described", async ({
+	page,
+}) => {
+	await stubAuth0(page);
+	const saves = await stubApi(page);
+	await openPost(page);
+	await toEndOfPost(page);
+
+	const chooser = page.waitForEvent("filechooser");
+	await page.getByRole("button", { name: "Photos", exact: true }).click();
+	await (await chooser).setFiles([png2("a.png"), png2("b.png")]);
+
+	const block = editor(page).getByRole("list", { name: "Photos" });
+	await expect(block.locator("img")).toHaveCount(2);
+	await expect(editor(page)).toContainText("Slideshow of 2 photos");
+	await expect(block.getByLabel("Describe photo 1")).toBeFocused();
+	await expect(status(page).first()).toContainText(
+		"Describe every photo to save",
+	);
+
+	await page.keyboard.type("Members [and] friends");
+	await block.getByLabel("Describe photo 2").fill("The *new* green");
+	await expect
+		.poll(() => saves.at(-1)?.body.bodyMd)
+		.toBe(
+			"We opened the green.\n\n## How it went\n\nIt was **sunny**.\n\n" +
+				"![Members \\[and\\] friends](posts/2026/10/01UP.jpg)\n" +
+				"![The \\*new\\* green](posts/2026/10/01UP2.jpg)",
+		);
+
+	// Down to one photo, it's a photo on its own; none, and the block goes.
+	await block.getByRole("button", { name: "Remove photo" }).first().click();
+	await expect(editor(page)).not.toContainText("Slideshow");
+	await expect(block.getByLabel("Describe the photo")).toHaveValue(
+		"The *new* green",
+	);
+	await block.getByRole("button", { name: "Remove photo" }).click();
+	await expect(block).toHaveCount(0);
+	await expect
+		.poll(() => saves.at(-1)?.body.bodyMd)
+		.toBe("We opened the green.\n\n## How it went\n\nIt was **sunny**.");
+});
+
+test("a post's photos open with their descriptions", async ({ page }) => {
+	await stubAuth0(page);
+	await stubApi(page);
+	await page.route(`${api}/01LIVE`, (route) =>
+		route.fulfill({
+			headers: { ...cors, ETag: '"01LIVE-v1"' },
+			json: {
+				...stored,
+				bodyMd:
+					"Intro.\n\n![The trophy](posts/b.jpg)\n![](posts/c.jpg)\n\nIt was sunny.",
+				imageUrls: {
+					...stored.imageUrls,
+					"posts/b.jpg": "https://storage.test/posts/b.jpg?sig",
+				},
+			},
+		}),
+	);
+	await openPost(page);
+	const block = editor(page).getByRole("list", { name: "Photos" });
+	await expect(block.getByLabel("Describe photo 1")).toHaveValue("The trophy");
+	await expect(block.locator("img").first()).toHaveAttribute(
+		"src",
+		"https://storage.test/posts/b.jpg?sig",
+	);
+	// No link for the second: it says so, instead of a broken image.
+	await expect(block).toContainText("This photo can't be shown right now.");
+
+	// Publishing is held back until every photo is described, and says which.
+	await page.getByRole("button", { name: "Update the website" }).click();
+	await expect(
+		page.getByText("Describe photo 2 in the post for people who can't see it"),
+	).toBeVisible();
+	await expect(block.getByLabel("Describe photo 2")).toHaveAttribute(
+		"aria-invalid",
+		"true",
+	);
 });
 
 test("a big photo is shrunk to a WebP before it's uploaded", async ({
@@ -543,10 +661,7 @@ test("a big photo is shrunk to a WebP before it's uploaded", async ({
 
 	// The site's own 3130 x 1565 photo, 7 MB as it came off the camera.
 	const photo = "src/assets/bowls-game-in-progress.jpg";
-	await page
-		.getByRole("group", { name: "Cover photo" })
-		.getByLabel("Add a cover photo")
-		.setInputFiles(photo);
+	await coverPhotos(page).getByLabel("Add a cover photo").setInputFiles(photo);
 	await expect.poll(() => saves.uploads.at(-1)?.contentType).toBe("PUT");
 
 	const asked = saves.uploads[0];
