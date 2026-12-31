@@ -1,14 +1,13 @@
 import assert from "node:assert/strict";
 import { describe, mock, test } from "node:test";
 import { Autosave, type SaveStatus } from "./autosave.ts";
-import { type Draft, validateDraft } from "./draft.ts";
+import { bodyPhotos, type Draft, validateDraft } from "./draft.ts";
 
 const draft = (d: Partial<Draft> = {}): Draft => ({
 	title: "Opening day",
 	description: "The green opens.",
 	bodyMd: "We opened.",
-	coverImageKey: null,
-	coverAlt: null,
+	covers: [],
 	...d,
 });
 
@@ -78,15 +77,26 @@ describe("validateDraft", () => {
 	});
 });
 
-describe("validateDraft: the cover", () => {
-	test("a cover needs a description for people who can't see it", () => {
+describe("validateDraft: the cover photos", () => {
+	test("each cover needs a description for people who can't see it", () => {
+		const covers = [{ key: "posts/x.jpg", alt: " " }];
+		assert.deepEqual(validateDraft(draft({ covers })), {
+			covers: "Describe the cover photo for people who can't see it",
+		});
 		assert.deepEqual(
-			validateDraft(draft({ coverImageKey: "posts/x.jpg", coverAlt: " " })),
-			{ coverAlt: "Describe the photo for people who can't see it" },
+			validateDraft(
+				draft({
+					covers: [
+						{ key: "posts/x.jpg", alt: "Two bowlers" },
+						{ key: "posts/y.jpg", alt: "" },
+					],
+				}),
+			),
+			{ covers: "Describe cover photo 2 for people who can't see it" },
 		);
 		assert.deepEqual(
 			validateDraft(
-				draft({ coverImageKey: "posts/x.jpg", coverAlt: "Two bowlers" }),
+				draft({ covers: [{ key: "posts/x.jpg", alt: "Two bowlers" }] }),
 			),
 			{},
 		);
@@ -95,16 +105,62 @@ describe("validateDraft: the cover", () => {
 	test("the description has the API's limit", () => {
 		assert.deepEqual(
 			validateDraft(
-				draft({ coverImageKey: "posts/x.jpg", coverAlt: "a".repeat(301) }),
+				draft({ covers: [{ key: "posts/x.jpg", alt: "a".repeat(301) }] }),
 			),
-			{ coverAlt: "Keep the description to 300 characters or fewer" },
+			{
+				covers:
+					"Keep the description of the cover photo to 300 characters or fewer",
+			},
 		);
 	});
 
-	test("no cover, no description needed", () => {
+	test("at most 10", () => {
+		const covers = Array.from({ length: 11 }, (_, i) => ({
+			key: `posts/${i}.jpg`,
+			alt: "a",
+		}));
+		assert.deepEqual(validateDraft(draft({ covers })), {
+			covers: "Use 10 photos or fewer",
+		});
+	});
+
+	test("no covers, nothing to describe", () => {
+		assert.deepEqual(validateDraft(draft({ covers: [] })), {});
+	});
+});
+
+describe("validateDraft: photos in the post", () => {
+	test("each needs a description", () => {
 		assert.deepEqual(
-			validateDraft(draft({ coverImageKey: null, coverAlt: null })),
+			validateDraft(
+				draft({ bodyMd: "Hi\n\n![The green](posts/a.jpg)\n![](posts/b.jpg)" }),
+			),
+			{ bodyMd: "Describe photo 2 in the post for people who can't see it" },
+		);
+		assert.deepEqual(
+			validateDraft(draft({ bodyMd: "![The green](posts/a.jpg)" })),
 			{},
+		);
+	});
+
+	test("old images from elsewhere aren't checked, as the API doesn't", () => {
+		assert.deepEqual(
+			validateDraft(draft({ bodyMd: "![](https://media.graphassets.com/x)" })),
+			{},
+		);
+	});
+});
+
+describe("bodyPhotos", () => {
+	test("reads each uploaded photo and its description, unescaped", () => {
+		assert.deepEqual(
+			bodyPhotos(
+				"![One](posts/a.jpg)\n![Two \\[2026\\] \\*](posts/b.jpg)\n\n![Old](https://x.org/a.jpg)",
+			),
+			[
+				{ key: "posts/a.jpg", alt: "One" },
+				{ key: "posts/b.jpg", alt: "Two [2026] *" },
+			],
 		);
 	});
 });
@@ -142,17 +198,18 @@ describe("Autosave", () => {
 		assert.equal(calls[0].ifMatch, '"v7"');
 	});
 
-	test("the cover is sent back unchanged, so saving never drops it", async () => {
+	test("the covers are sent back unchanged, so saving never drops them", async () => {
 		const { saver, calls } = setup([{ status: 200, etag: '"v2"' }], {
 			id: "01OLD",
 			etag: '"v1"',
 		});
-		saver.update(
-			draft({ coverImageKey: "posts/01COVER.jpg", coverAlt: "Two bowlers" }),
-		);
+		const covers = [
+			{ key: "posts/01COVER.jpg", alt: "Two bowlers" },
+			{ key: "posts/01MORE.jpg", alt: "The clubhouse" },
+		];
+		saver.update(draft({ covers }));
 		await saver.flush();
-		assert.equal(calls[0].body.coverImageKey, "posts/01COVER.jpg");
-		assert.equal(calls[0].body.coverAlt, "Two bowlers");
+		assert.deepEqual(calls[0].body.covers, covers);
 	});
 
 	test("it waits for a pause in typing, then saves once", async () => {

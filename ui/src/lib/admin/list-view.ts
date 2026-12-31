@@ -17,7 +17,8 @@ function row(post: AdminPost, defaultThumbnail: string): DocumentFragment {
 		box.ariaHidden = "true";
 		thumbnail.replaceWith(box);
 	};
-	const src = post.coverUrl ?? (post.coverImageKey ? "" : defaultThumbnail);
+	const [cover] = post.covers;
+	const src = cover ? (post.imageUrls?.[cover.key] ?? "") : defaultThumbnail;
 	if (src) {
 		thumbnail.src = src;
 		thumbnail.addEventListener("error", frame, { once: true });

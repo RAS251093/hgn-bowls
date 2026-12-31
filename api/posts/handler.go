@@ -6,6 +6,8 @@ import (
 	"errors"
 	"log/slog"
 	"net/http"
+
+	"golang.org/x/sync/errgroup"
 )
 
 // maxRequestBody caps a post save; the body text limit is far below it.
@@ -42,8 +44,24 @@ func (h *Handler) List(w http.ResponseWriter, r *http.Request) {
 		h.fail(w, err)
 		return
 	}
-	for i := range ps {
-		h.linkCover(r, &ps[i])
+	// The list only shows each post's first cover, so only those are signed.
+	var keys []string
+	for _, p := range ps {
+		if len(p.Covers) > 0 {
+			keys = append(keys, p.Covers[0].Key)
+		}
+	}
+	urls, err := h.signAll(r.Context(), keys)
+	if err != nil {
+		h.logger.Error("signing cover links", "err", err)
+	}
+	for i, p := range ps {
+		if len(p.Covers) == 0 {
+			continue
+		}
+		if url, ok := urls[p.Covers[0].Key]; ok {
+			ps[i].ImageURLs = map[string]string{p.Covers[0].Key: url}
+		}
 	}
 	w.Header().Set("Cache-Control", "no-store")
 	writeJSON(w, http.StatusOK, map[string][]Post{"posts": ps})
@@ -62,7 +80,7 @@ func (h *Handler) Create(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	w.Header().Set("Location", "/api/admin/posts/"+p.ID)
-	h.linkCover(r, &p)
+	h.linkImages(r, &p)
 	writePost(w, http.StatusCreated, p)
 }
 
@@ -73,7 +91,7 @@ func (h *Handler) Get(w http.ResponseWriter, r *http.Request) {
 		h.fail(w, err)
 		return
 	}
-	h.linkCover(r, &p)
+	h.linkImages(r, &p)
 	writePost(w, http.StatusOK, p)
 }
 
@@ -94,7 +112,7 @@ func (h *Handler) Update(w http.ResponseWriter, r *http.Request) {
 		h.fail(w, err)
 		return
 	}
-	h.linkCover(r, &p)
+	h.linkImages(r, &p)
 	writePost(w, http.StatusOK, p)
 }
 
@@ -153,44 +171,65 @@ func (h *Handler) respondChanged(w http.ResponseWriter, r *http.Request, p *Post
 		}
 	}
 	if p != nil {
-		h.linkCover(r, p)
+		h.linkImages(r, p)
 		w.Header().Set("ETag", etag(*p))
 	}
 	writeJSON(w, http.StatusOK, res)
 }
 
-// linkCover adds a short-lived link to p's cover. If signing fails the
-// post goes out without one: an admin can still edit it, just without
-// seeing the picture.
-func (h *Handler) linkCover(r *http.Request, p *Post) {
-	if p.CoverImageKey == nil {
-		return
-	}
-	url, err := h.images.SignedReadURL(r.Context(), *p.CoverImageKey)
+// linkImages adds short-lived links to p's photos. A photo whose link
+// can't be signed goes out without one: an admin can still edit the post,
+// just without seeing that picture.
+func (h *Handler) linkImages(r *http.Request, p *Post) {
+	urls, err := h.signAll(r.Context(), p.Keys())
 	if err != nil {
-		h.logger.Error("signing cover link", "err", err, "post", p.ID)
-		return
+		h.logger.Error("signing image links", "err", err, "post", p.ID)
 	}
-	p.CoverURL = &url
+	if len(urls) > 0 {
+		p.ImageURLs = urls
+	}
+}
+
+// maxSigning is how many links are signed at once. On Cloud Run each is a
+// round trip to the IAM Credentials API, and a post can have 60 photos.
+const maxSigning = 8
+
+// signAll signs a link to each key, several at once. A key that fails is
+// left out of the map, and its error is in the one returned.
+func (h *Handler) signAll(ctx context.Context, keys []string) (map[string]string, error) {
+	urls := make([]string, len(keys))
+	errs := make([]error, len(keys))
+	var g errgroup.Group
+	g.SetLimit(maxSigning)
+	for i, key := range keys {
+		g.Go(func() error {
+			urls[i], errs[i] = h.images.SignedReadURL(ctx, key)
+			return nil
+		})
+	}
+	_ = g.Wait() // the goroutines never return an error; errs holds them
+	out := make(map[string]string, len(keys))
+	for i, key := range keys {
+		if errs[i] == nil {
+			out[key] = urls[i]
+		}
+	}
+	return out, errors.Join(errs...)
 }
 
 // PublicPost is a published post as the site build reads it.
 type PublicPost struct {
-	ID          string `json:"id"`
-	Slug        string `json:"slug"`
-	Title       string `json:"title"`
-	Description string `json:"description"`
-	BodyMd      string `json:"bodyMd"`
-	Cover       *Cover `json:"cover"`
-	PublishedAt string `json:"publishedAt"`
-	UpdatedAt   string `json:"updatedAt"`
-}
-
-// Cover is a post's cover image: a link valid for an hour, and its alt text.
-type Cover struct {
-	Key string `json:"key"`
-	URL string `json:"url"`
-	Alt string `json:"alt"`
+	ID          string  `json:"id"`
+	Slug        string  `json:"slug"`
+	Title       string  `json:"title"`
+	Description string  `json:"description"`
+	BodyMd      string  `json:"bodyMd"`
+	Covers      []Photo `json:"covers"`
+	// Images links the key of every cover and body photo to a copy valid
+	// for an hour.
+	Images      map[string]string `json:"images"`
+	PublishedAt string            `json:"publishedAt"`
+	UpdatedAt   string            `json:"updatedAt"`
 }
 
 // Published serves GET /api/posts for the site build.
@@ -200,10 +239,22 @@ func (h *Handler) Published(w http.ResponseWriter, r *http.Request) {
 		h.fail(w, err)
 		return
 	}
+	var keys []string
+	for _, p := range ps {
+		keys = append(keys, p.Keys()...)
+	}
+	// Failing the whole list is safer than a build quietly dropping images:
+	// a failed build leaves the current site up.
+	urls, err := h.signAll(r.Context(), keys)
+	if err != nil {
+		h.fail(w, err)
+		return
+	}
 	out := make([]PublicPost, 0, len(ps))
 	for _, p := range ps {
 		pp := PublicPost{
 			ID: p.ID, Title: p.Title, Description: p.Description, BodyMd: p.BodyMd, UpdatedAt: p.UpdatedAt,
+			Covers: p.Covers, Images: map[string]string{},
 		}
 		if p.Slug != nil {
 			pp.Slug = *p.Slug
@@ -211,18 +262,8 @@ func (h *Handler) Published(w http.ResponseWriter, r *http.Request) {
 		if p.PublishedAt != nil {
 			pp.PublishedAt = *p.PublishedAt
 		}
-		if p.CoverImageKey != nil {
-			// Failing the whole list is safer than a build quietly dropping
-			// images: a failed build leaves the current site up.
-			url, err := h.images.SignedReadURL(r.Context(), *p.CoverImageKey)
-			if err != nil {
-				h.fail(w, err)
-				return
-			}
-			pp.Cover = &Cover{Key: *p.CoverImageKey, URL: url}
-			if p.CoverAlt != nil {
-				pp.Cover.Alt = *p.CoverAlt
-			}
+		for _, key := range p.Keys() {
+			pp.Images[key] = urls[key]
 		}
 		out = append(out, pp)
 	}

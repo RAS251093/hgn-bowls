@@ -1,0 +1,51 @@
+---
+/**
+ * Carousel: two or more photos, one at a time, in a 16:9 frame. They scroll sideways and snap
+ * to each photo; with JavaScript (enhanceCarousels in carousel.ts) previous and next buttons and
+ * "Photo 2 of 5" appear underneath. Nothing moves by itself. `cover` crops each photo to fill the
+ * frame, like a single post cover; `body` shows each photo whole on a secondary ground.
+ * Remote photos (signed links) are downloaded and resized at build time.
+ * Guide: design-system/components/Carousel.md
+ */
+import { Picture } from "astro:assets";
+import type { ImageMetadata } from "astro";
+import { carouselClass } from "./carousel";
+
+interface Props {
+	photos: { src: ImageMetadata | string; alt: string }[];
+	variant?: "cover" | "body";
+	/** Load the first photo straight away, at high priority: for a slideshow at the top of the page. */
+	eager?: boolean;
+	/** The `sizes` attribute: how wide the slideshow shows at each screen width. */
+	sizes: string;
+}
+
+const { photos, variant = "body", eager = false, sizes } = Astro.props;
+const frame =
+	variant === "cover"
+		? { width: 1000, height: 563, fit: "cover" as const }
+		: { width: 1000 };
+const picture = {
+	formats: ["avif", "webp"] as ("avif" | "webp")[],
+	fallbackFormat: "jpg" as const,
+	widths: [480, 720, 1000],
+	sizes,
+	class: carouselClass.image[variant],
+	...frame,
+};
+---
+
+<div data-carousel role="group" aria-roledescription="carousel" aria-label="Photos" class={carouselClass.root}>
+	<div data-carousel-track role="group" tabindex="0" aria-label={`${photos.length} photos, scroll sideways to see them all`} class={carouselClass.track}>
+		{
+			photos.map(({ src, alt }, i) => {
+				const loading = eager && i === 0 ? { loading: "eager" as const, fetchpriority: "high" as const } : { loading: "lazy" as const };
+				return (
+					<div role="group" aria-roledescription="slide" aria-label={`${i + 1} of ${photos.length}`} class={carouselClass.slide}>
+						{typeof src === "string" ? <Picture src={src} inferSize alt={alt} {...picture} {...loading} /> : <Picture src={src} alt={alt} {...picture} {...loading} />}
+					</div>
+				);
+			})
+		}
+	</div>
+</div>

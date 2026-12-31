@@ -1,12 +1,18 @@
 ---
 import { Picture } from "astro:assets";
-import { getEntry, render } from "astro:content";
 import { ArrowLeft } from "@lucide/astro";
+import Carousel from "../../components/ui/Carousel.astro";
 import NewsCard from "../../components/ui/NewsCard.astro";
+import PostPhotos from "../../components/ui/PostPhotos.astro";
 import Prose from "../../components/ui/Prose.astro";
 import BaseLayout from "../../layouts/BaseLayout.astro";
-import { coverOf, publishedPosts } from "../../lib/news";
-import { type Post, postDate } from "../../lib/posts";
+import {
+	coverOf,
+	type NewsPost,
+	photoSrc,
+	publishedPosts,
+} from "../../lib/news";
+import { postDate } from "../../lib/posts";
 
 export async function getStaticPaths() {
 	const posts = await publishedPosts();
@@ -20,15 +26,18 @@ export async function getStaticPaths() {
 }
 
 interface Props {
-	post: Post;
-	more: Post[];
+	post: NewsPost;
+	more: NewsPost[];
 }
 
 const { post, more } = Astro.props;
-const entry = await getEntry("posts", post.slug);
-if (!entry) throw new Error(`news: no entry for ${post.slug}`);
-const { Content } = await render(entry);
 const cover = coverOf(post);
+// Two or more covers show as a slideshow, the first loaded straight away.
+const slideshow =
+	post.covers.length > 1
+		? post.covers.map(({ url, alt }) => ({ src: photoSrc(url), alt }))
+		: null;
+const sizes = "(min-width: 1048px) 1000px, 100vw";
 // Sizes are explicit because a real cover is a remote photo, whose own
 // size would otherwise carry through. fit: cover crops to 16:9.
 const picture = {
@@ -39,7 +48,7 @@ const picture = {
 	height: 563,
 	fit: "cover" as const,
 	widths: [480, 720, 1000],
-	sizes: "(min-width: 1048px) 1000px, 100vw",
+	sizes,
 	loading: "eager" as const,
 	fetchpriority: "high" as const,
 	class: "block aspect-video w-full rounded-lg object-cover",
@@ -59,10 +68,20 @@ const picture = {
 			{post.description && <p class="m-0 text-body-lg text-muted-foreground">{post.description}</p>}
 		</div>
 		<div class="mx-auto max-w-[1000px] px-4 md:px-6">
-			{typeof cover.src === "string" ? <Picture src={cover.src} inferSize {...picture} /> : <Picture src={cover.src} {...picture} />}
+			{
+				slideshow ? (
+					<Carousel photos={slideshow} variant="cover" eager sizes={sizes} />
+				) : typeof cover.src === "string" ? (
+					<Picture src={cover.src} inferSize {...picture} />
+				) : (
+					<Picture src={cover.src} {...picture} />
+				)
+			}
 		</div>
 		<div class="mx-auto max-w-measure px-4 pt-8 pb-16 md:px-6">
-			<Prose><Content /></Prose>
+			<Prose>
+				{post.body.map((part) => (part.type === "html" ? <Fragment set:html={part.html} /> : <PostPhotos photos={part.photos.map(({ src, alt }) => ({ src: photoSrc(src), alt }))} />))}
+			</Prose>
 		</div>
 	</article>
 	{
@@ -82,6 +101,10 @@ const picture = {
 </BaseLayout>
 
 <script>
+	import { enhanceCarousels } from "../../components/ui/carousel";
+
+	enhanceCarousels();
+
 	// A video in a post is a link to YouTube until someone presses play; then
 	// it becomes the privacy-enhanced player, already playing.
 	for (const figure of document.querySelectorAll<HTMLElement>("figure[data-youtube]")) {

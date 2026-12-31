@@ -7,11 +7,15 @@ const apiPost = {
 	slug: "open-day",
 	title: "Open day",
 	description: "Come along",
-	bodyMd: "Hello",
-	cover: {
-		key: "posts/2026/04/a.jpg",
-		url: "https://storage.googleapis.com/b/posts/a.jpg?sig",
-		alt: "The green",
+	bodyMd: "Hello\n\n![The bar](posts/2026/04/c.jpg)",
+	covers: [
+		{ key: "posts/2026/04/a.jpg", alt: "The green" },
+		{ key: "posts/2026/04/b.jpg", alt: "The rink" },
+	],
+	images: {
+		"posts/2026/04/a.jpg": "https://storage.googleapis.com/b/posts/a.jpg?sig",
+		"posts/2026/04/b.jpg": "https://storage.googleapis.com/b/posts/b.jpg?sig",
+		"posts/2026/04/c.jpg": "https://storage.googleapis.com/b/posts/c.jpg?sig",
 	},
 	publishedAt: "2026-04-02T09:00:00.000000Z",
 	updatedAt: "2026-04-02T09:00:00.000000Z",
@@ -41,21 +45,34 @@ describe("loadPosts", () => {
 		assert.equal(seen.url, "https://api.example/api/posts");
 		assert.equal(seen.auth, "Bearer t0k");
 		assert.equal(posts.length, 1);
-		assert.deepEqual(posts[0].cover, {
-			url: apiPost.cover.url,
-			alt: "The green",
-		});
+		assert.deepEqual(posts[0].covers, [
+			{ url: apiPost.images["posts/2026/04/a.jpg"], alt: "The green" },
+			{ url: apiPost.images["posts/2026/04/b.jpg"], alt: "The rink" },
+		]);
+		assert.deepEqual(posts[0].images, apiPost.images);
 		assert.equal(posts[0].slug, "open-day");
 	});
 
-	test("a post without a cover has none (the page falls back to the club photo)", async () => {
+	test("a post without covers has none (the page falls back to the club photo)", async () => {
 		const posts = await loadPosts({
 			apiUrl: "https://api.example",
 			buildToken: "t0k",
 			onPages: false,
-			fetch: fakeFetch(200, { posts: [{ ...apiPost, cover: null }] }),
+			fetch: fakeFetch(200, { posts: [{ ...apiPost, covers: [] }] }),
 		});
-		assert.equal(posts[0].cover, null);
+		assert.deepEqual(posts[0].covers, []);
+	});
+
+	test("a cover the API sent no link for fails the build", async () => {
+		await assert.rejects(
+			loadPosts({
+				apiUrl: "https://api.example",
+				buildToken: "t0k",
+				onPages: false,
+				fetch: fakeFetch(200, { posts: [{ ...apiPost, images: {} }] }),
+			}),
+			/no link for posts\/2026\/04\/a.jpg/,
+		);
 	});
 
 	test("without a token, local and CI builds use the sample posts", async () => {

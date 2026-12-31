@@ -7,7 +7,9 @@ import { getImage } from "astro:assets";
 // reads and saves posts through the API with their token. The HTML is the
 // same for everyone and holds no data; post text is only ever set as text.
 import {
+	ArrowDown,
 	ArrowLeft,
+	ArrowUp,
 	Bold,
 	CircleHelp,
 	Eye,
@@ -60,7 +62,7 @@ const defaultCoverLarge = await getImage({
 	format: "webp",
 });
 
-// What the API accepts for a cover (api/media/media.go).
+// What the API accepts for a photo (api/media/media.go).
 const imageTypes = "image/jpeg,image/png,image/webp";
 
 // Admins add events in Google Calendar itself, signed in as the club.
@@ -75,6 +77,7 @@ const tools = [
 	{ action: "bulletList", label: "Bulleted list", icon: List },
 	{ action: "orderedList", label: "Numbered list", icon: ListOrdered },
 	{ action: "quote", label: "Quote", icon: TextQuote },
+	{ action: "photo", label: "Photos", icon: ImagePlus },
 ];
 const tool =
 	"inline-flex min-h-11 cursor-pointer items-center gap-2 rounded-md px-3 text-label text-primary transition-colors duration-120 hover:bg-secondary aria-pressed:bg-secondary aria-pressed:text-primary [&_svg]:size-5";
@@ -199,6 +202,7 @@ const tool =
 			<h2 data-preview-title class="m-0 text-balance text-heading-xl text-primary md:text-heading-hero"></h2>
 			<p data-preview-description class="m-0 text-body-lg text-muted-foreground"></p>
 			<img data-preview-cover data-default={defaultCoverLarge.src} alt="" class="aspect-video w-full rounded-lg bg-secondary object-cover" />
+			<div data-preview-slideshow hidden></div>
 			<div data-preview-body class={proseClass}></div>
 		</section>
 
@@ -206,29 +210,17 @@ const tool =
 			<Field id="post-title" name="title" label="Headline" help={`Up to ${limits.title} characters.`} autocomplete="off" liveErrors />
 			<Field id="post-description" name="description" label="Description" help={`A sentence or two, shown under the headline and on the news page. Up to ${limits.description} characters.`} multiline rows={3} liveErrors />
 
-			<fieldset data-cover aria-describedby="cover-help" class="m-0 flex min-w-0 flex-col gap-3 border-0 p-0">
-				<legend class="mb-2 p-0 text-label">Cover photo</legend>
-				<p id="cover-help" class="m-0 text-body-sm text-muted-foreground">Optional. Shown at the top of the post and on the news page; without one, the club's photo of the green is used. A JPEG, PNG or WebP photo up to 10 MB.</p>
-				<div data-cover-set hidden class="flex flex-col gap-4">
-					<img data-cover-image alt="" class="aspect-video w-full rounded-lg bg-secondary object-cover" />
-					<p data-cover-unavailable hidden class="m-0 rounded-lg bg-secondary px-6 py-5 text-body-sm text-muted-foreground">This post has a cover photo, but it can't be shown right now. It's still saved with the post.</p>
-					<Field id="cover-alt" label="Describe the photo" help={`For people who can't see it, for example: Two members bowling on a sunny afternoon. Up to ${limits.coverAlt} characters.`} autocomplete="off" liveErrors />
-					<div class="flex flex-wrap gap-3">
-						<Button as="label" variant="outline" size="sm">
-							<ImagePlus aria-hidden="true" />Change photo
-							<input type="file" data-cover-file accept={imageTypes} class="sr-only" />
-						</Button>
-						<Button variant="outline" size="sm" data-cover-remove><Trash aria-hidden="true" />Remove photo</Button>
-					</div>
-				</div>
-				<div data-cover-empty class="flex">
+			<fieldset data-covers aria-describedby="covers-help" class="m-0 flex min-w-0 flex-col gap-3 border-0 p-0">
+				<legend class="mb-2 p-0 text-label">Cover photos</legend>
+				<p id="covers-help" class="m-0 text-body-sm text-muted-foreground">Optional. Shown at the top of the post, and the first one on the news page; without one, the club's photo of the green is used. Add two or more to show them as a slideshow. JPEG, PNG or WebP photos up to 10 MB.</p>
+				<div data-covers-list role="list" aria-label="Cover photos" hidden class="flex flex-col gap-3"></div>
+				<div class="flex">
 					<Button as="label" variant="outline" size="sm">
-						<ImagePlus aria-hidden="true" />Add a cover photo
-						<input type="file" data-cover-file accept={imageTypes} class="sr-only" />
+						<ImagePlus aria-hidden="true" /><span data-covers-add-label>Add a cover photo</span>
+						<input type="file" multiple data-covers-file accept={imageTypes} class="sr-only" />
 					</Button>
 				</div>
-				<p data-cover-uploading role="status" hidden class="m-0 text-body-sm text-muted-foreground">Uploading the photo…</p>
-				<p data-cover-error role="alert" hidden class="m-0 text-body-sm font-medium text-destructive"></p>
+				<p data-covers-status role="status" class="m-0 text-body-sm text-muted-foreground empty:hidden data-[tone=error]:font-medium data-[tone=error]:text-destructive"></p>
 			</fieldset>
 
 			<div class="group flex flex-col gap-2">
@@ -253,7 +245,9 @@ const tool =
 						</div>
 					</div>
 					<div data-editor-mount data-prose={proseClass}></div>
+					<input type="file" multiple hidden data-body-photo-file accept={imageTypes} />
 				</div>
+				<p data-body-photo-status role="status" class="m-0 text-body-sm text-muted-foreground empty:hidden data-[tone=error]:font-medium data-[tone=error]:text-destructive"></p>
 				<p id="post-body-error" data-body-error hidden class="m-0 text-body-sm font-medium text-destructive"></p>
 			</div>
 
@@ -357,6 +351,40 @@ const tool =
 				<span data-you hidden class="text-label text-muted-foreground">You</span>
 			</div>
 		</li>
+	</template>
+	<!-- A photo being edited: the cover photos, and each block of photos in the post (photo-list.ts). -->
+	<template data-photo-item>
+		<div data-photo-row role="listitem" class="flex flex-col gap-4 rounded-lg border border-border bg-card p-4 sm:flex-row">
+			<div class="shrink-0 sm:w-48">
+				<img data-photo-image alt="" class="block aspect-video w-full rounded-md bg-secondary object-cover" />
+				<p data-photo-unavailable hidden class="m-0 flex aspect-video items-center rounded-md bg-secondary p-3 text-body-sm text-muted-foreground">This photo can't be shown right now. It's still saved with the post.</p>
+			</div>
+			<div class="flex min-w-0 flex-1 flex-col gap-3">
+				<Field id="photo-alt" label="Describe the photo" autocomplete="off" liveErrors />
+				<div class="flex flex-wrap gap-2">
+					<Button variant="outline" size="sm" data-photo-earlier><ArrowUp aria-hidden="true" />Move up</Button>
+					<Button variant="outline" size="sm" data-photo-later><ArrowDown aria-hidden="true" />Move down</Button>
+					<Button variant="outline" size="sm" data-photo-remove><Trash aria-hidden="true" />Remove photo</Button>
+				</div>
+			</div>
+		</div>
+	</template>
+	<!-- A block of photos inside the post (photos-node.ts). -->
+	<template data-photos-block>
+		<div data-photos-block class="flex flex-col gap-3 rounded-lg bg-secondary p-4 text-body-md">
+			<div class="flex flex-col gap-1">
+				<p data-photos-kind class="m-0 text-label text-primary">Photo</p>
+				<p class="m-0 text-body-sm text-muted-foreground">Describe each photo for people who can't see it, for example: Two members bowling on a sunny afternoon. Two or more photos show as a slideshow.</p>
+			</div>
+			<div data-photos-list role="list" aria-label="Photos" class="flex flex-col gap-3"></div>
+			<div class="flex">
+				<Button as="label" variant="outline" size="sm">
+					<ImagePlus aria-hidden="true" />Add more photos
+					<input type="file" multiple accept={imageTypes} class="sr-only" />
+				</Button>
+			</div>
+			<p data-photos-status role="status" class="m-0 text-body-sm text-muted-foreground empty:hidden data-[tone=error]:font-medium data-[tone=error]:text-destructive"></p>
+		</div>
 	</template>
 	<template data-row><PostRow title="" status="draft" meta="" editHref="" /></template>
 	<template data-badge="draft"><StatusBadge status="draft" /></template>

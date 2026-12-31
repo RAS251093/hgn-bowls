@@ -224,14 +224,14 @@ func TestImportKeepsSlugsDatesAndCovers(t *testing.T) {
 		t.Error("body lost its video; the site turns the iframe into a player")
 	}
 
-	if opening.CoverImageKey.String != "posts/ID1.jpg" || opening.CoverAlt.String != "Bowlers on the green in the sunshine" {
-		t.Errorf("cover = %q (%q), want posts/ID1.jpg with its alt text", opening.CoverImageKey.String, opening.CoverAlt.String)
+	if want := `[{"key":"posts/ID1.jpg","alt":"Bowlers on the green in the sunshine"}]`; opening.Covers != want {
+		t.Errorf("covers = %s, want %s", opening.Covers, want)
 	}
 	if obj := bucket.objects["posts/ID1.jpg"]; obj.contentType != "image/jpeg" || !bytes.Equal(obj.data, jpeg) {
 		t.Errorf("uploaded cover = %+v, want the jpeg", obj)
 	}
-	if winter.CoverImageKey.Valid || winter.CoverAlt.Valid {
-		t.Errorf("winter work has cover %+v; it had no image, so it gets the club photo", winter.CoverImageKey)
+	if winter.Covers != "[]" {
+		t.Errorf("winter work has covers %s; it had no image, so it gets the club photo", winter.Covers)
 	}
 	if len(bucket.objects) != 1 {
 		t.Errorf("uploaded %d images, want only the cover", len(bucket.objects))

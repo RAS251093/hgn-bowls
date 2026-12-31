@@ -13,6 +13,7 @@ const post = (id: string, title: string, status: "draft" | "published") => ({
 	status,
 	publishedAt: status === "published" ? "2026-04-18T09:00:00.000000Z" : null,
 	updatedAt: "2026-04-18T09:00:00.000000Z",
+	covers: [],
 });
 const posts = {
 	posts: [

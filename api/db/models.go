@@ -29,4 +29,5 @@ type Post struct {
 	CreatedBy     string
 	UpdatedBy     string
 	DeletedAt     sql.NullString
+	Covers        string
 }

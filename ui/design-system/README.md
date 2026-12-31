@@ -106,7 +106,7 @@ Lucide, outlined, 2px stroke, `currentColor`, 20px in buttons and messages (24px
 Components are Astro components in `src/components/ui/`, styled with Tailwind utilities generated from the tokens. Each guide in `design-system/components/` gives the props and when to use it; `/design-system` renders all of them under `npm run dev` only; it's never built, so visitors can't reach it.
 - Navigation: SiteHeader, Hero, SiteFooter
 - Actions: Button (`primary`, `accent`, `outline`, `destructive`; default and `sm`)
-- Content: EventList, NewsCard, StepList, MembershipCard, Faq, Prose
+- Content: EventList, NewsCard, StepList, MembershipCard, Faq, Prose, Carousel (with PostPhotos)
 - Forms: Field
 - Admin: PostRow, StatusBadge, Callout, UndoToast
 

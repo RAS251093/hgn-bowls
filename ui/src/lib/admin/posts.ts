@@ -7,9 +7,9 @@ export interface AdminPost {
 	/** Kept when a post is unpublished, so a draft may have one. */
 	publishedAt: string | null;
 	updatedAt: string;
-	coverImageKey?: string | null;
-	/** A link to the cover valid for an hour, when the post has one. */
-	coverUrl?: string;
+	covers: { key: string; alt: string }[];
+	/** Links to the post's photos valid for an hour, by key, for those the API could sign. */
+	imageUrls?: Record<string, string>;
 }
 
 const london = (o: Intl.DateTimeFormatOptions) =>

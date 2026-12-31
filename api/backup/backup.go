@@ -13,10 +13,12 @@ import (
 	"time"
 
 	"github.com/ras251093/hgn-bowls/api/db"
+	"github.com/ras251093/hgn-bowls/api/posts"
 )
 
 // version is the export format. Bump it if Post changes incompatibly.
-const version = 1
+// Version 1 had one cover (coverImageKey, coverAlt); version 2 has a list.
+const version = 2
 
 // File is an export: every post, deleted ones included.
 type File struct {
@@ -27,20 +29,21 @@ type File struct {
 
 // Post is one row of the posts table, with NULLs as JSON null.
 type Post struct {
-	ID            string  `json:"id"`
-	Slug          *string `json:"slug"`
-	Title         string  `json:"title"`
-	Description   string  `json:"description"`
-	BodyMd        string  `json:"bodyMd"`
-	CoverImageKey *string `json:"coverImageKey"`
-	CoverAlt      *string `json:"coverAlt"`
-	Status        string  `json:"status"`
-	PublishedAt   *string `json:"publishedAt"`
-	CreatedAt     string  `json:"createdAt"`
-	UpdatedAt     string  `json:"updatedAt"`
-	CreatedBy     string  `json:"createdBy"`
-	UpdatedBy     string  `json:"updatedBy"`
-	DeletedAt     *string `json:"deletedAt"`
+	ID            string        `json:"id"`
+	Slug          *string       `json:"slug"`
+	Title         string        `json:"title"`
+	Description   string        `json:"description"`
+	BodyMd        string        `json:"bodyMd"`
+	Covers        []posts.Photo `json:"covers"`
+	CoverImageKey *string       `json:"coverImageKey,omitempty"` // version 1 only
+	CoverAlt      *string       `json:"coverAlt,omitempty"`      // version 1 only
+	Status        string        `json:"status"`
+	PublishedAt   *string       `json:"publishedAt"`
+	CreatedAt     string        `json:"createdAt"`
+	UpdatedAt     string        `json:"updatedAt"`
+	CreatedBy     string        `json:"createdBy"`
+	UpdatedBy     string        `json:"updatedBy"`
+	DeletedAt     *string       `json:"deletedAt"`
 }
 
 // Lister reads every post (*db.Queries in production).
@@ -61,9 +64,13 @@ func Export(ctx context.Context, store Lister, w io.Writer, now time.Time) error
 	}
 	f := File{Version: version, ExportedAt: now.UTC().Format(time.RFC3339), Posts: make([]Post, 0, len(rows))}
 	for _, r := range rows {
+		covers, err := posts.ParseCovers(r.Covers)
+		if err != nil {
+			return fmt.Errorf("export post %s: %w", r.ID, err)
+		}
 		f.Posts = append(f.Posts, Post{
 			ID: r.ID, Slug: ptr(r.Slug), Title: r.Title, Description: r.Description, BodyMd: r.BodyMd,
-			CoverImageKey: ptr(r.CoverImageKey), CoverAlt: ptr(r.CoverAlt), Status: r.Status,
+			Covers: covers, Status: r.Status,
 			PublishedAt: ptr(r.PublishedAt), CreatedAt: r.CreatedAt, UpdatedAt: r.UpdatedAt,
 			CreatedBy: r.CreatedBy, UpdatedBy: r.UpdatedBy, DeletedAt: ptr(r.DeletedAt),
 		})
@@ -87,8 +94,8 @@ func Restore(ctx context.Context, conn *sql.DB, r io.Reader) (int, error) {
 	if err := json.NewDecoder(r).Decode(&f); err != nil {
 		return 0, fmt.Errorf("restore: read backup: %w", err)
 	}
-	if f.Version != version {
-		return 0, fmt.Errorf("restore: backup is version %d; this program reads version %d", f.Version, version)
+	if f.Version != 1 && f.Version != version {
+		return 0, fmt.Errorf("restore: backup is version %d; this program reads versions 1 to %d", f.Version, version)
 	}
 
 	tx, err := conn.BeginTx(ctx, nil)
@@ -105,9 +112,17 @@ func Restore(ctx context.Context, conn *sql.DB, r io.Reader) (int, error) {
 		return 0, ErrNotEmpty
 	}
 	for _, p := range f.Posts {
+		covers := p.Covers
+		if f.Version == 1 && p.CoverImageKey != nil {
+			alt := ""
+			if p.CoverAlt != nil {
+				alt = *p.CoverAlt
+			}
+			covers = []posts.Photo{{Key: *p.CoverImageKey, Alt: alt}}
+		}
 		err := q.RestorePostRow(ctx, db.RestorePostRowParams{
 			ID: p.ID, Slug: null(p.Slug), Title: p.Title, Description: p.Description, BodyMd: p.BodyMd,
-			CoverImageKey: null(p.CoverImageKey), CoverAlt: null(p.CoverAlt), Status: p.Status,
+			Covers: posts.CoversJSON(covers), Status: p.Status,
 			PublishedAt: null(p.PublishedAt), CreatedAt: p.CreatedAt, UpdatedAt: p.UpdatedAt,
 			CreatedBy: p.CreatedBy, UpdatedBy: p.UpdatedBy, DeletedAt: null(p.DeletedAt),
 		})

@@ -3,20 +3,33 @@
 // Cloudflare Pages build without one fails, so samples never go live.
 import { samplePosts } from "../fixtures/posts.ts";
 
+/** A photo to show: a link the build can download, and its description. */
+export interface Photo {
+	url: string;
+	alt: string;
+}
+
 export interface Post {
 	id: string;
 	slug: string;
 	title: string;
 	description: string;
 	bodyMd: string;
-	/** A one-hour signed link to the cover, or null for the club's default photo. */
-	cover: { url: string; alt: string } | null;
+	/**
+	 * The photos at the top, in order: one shows on its own, two or more as
+	 * a slideshow. Empty means the club's default photo.
+	 */
+	covers: Photo[];
+	/** Each uploaded photo's key in bodyMd, linked to a copy the build can download. */
+	images: Record<string, string>;
 	publishedAt: string;
 	updatedAt: string;
 }
 
-interface ApiPost extends Omit<Post, "cover"> {
-	cover: { key: string; url: string; alt: string } | null;
+interface ApiPost extends Omit<Post, "covers"> {
+	covers: { key: string; alt: string }[];
+	/** One-hour signed links to every cover and body photo, by key. */
+	images: Record<string, string>;
 }
 
 export interface LoadOptions {
@@ -53,7 +66,11 @@ export async function loadPosts({
 	return newestFirst(
 		posts.map((p) => ({
 			...p,
-			cover: p.cover ? { url: p.cover.url, alt: p.cover.alt } : null,
+			covers: p.covers.map(({ key, alt }) => {
+				const url = p.images[key];
+				if (!url) throw new Error(`posts: ${p.slug} has no link for ${key}`);
+				return { url, alt };
+			}),
 		})),
 	);
 }

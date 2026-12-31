@@ -65,7 +65,7 @@ test("a post shows its title, date, body and more news", async ({ page }) => {
 test("a post without a cover shows the club photo, as decoration", async ({
 	page,
 }) => {
-	await page.goto("/news/sample-opening-day");
+	await page.goto("/news/sample-end-of-season");
 	const cover = page.locator("main > article picture img");
 	await expect(cover).toBeVisible();
 	await expect(cover).toHaveAttribute("alt", "");
@@ -76,7 +76,7 @@ test("a post without a cover shows the club photo, as decoration", async ({
 // remote and big (a 3130x1565 photo), so every size here is set
 // explicitly, never taken from the original.
 test("covers are cropped and resized to their frame", async ({ page }) => {
-	await page.goto("/news/sample-opening-day");
+	await page.goto("/news/sample-coaching-sessions");
 	const cover = page.locator("main > article picture img");
 	await expect(cover).toHaveAttribute("width", "1000");
 	await expect(cover).toHaveAttribute("height", "563");
@@ -90,6 +90,64 @@ test("covers are cropped and resized to their frame", async ({ page }) => {
 		?.split(",")
 		.map((s) => s.trim().split(" ")[1]);
 	expect(widths).toEqual(["360w", "560w", "720w"]);
+});
+
+test("two or more covers show as a slideshow that moves only when asked", async ({
+	page,
+}) => {
+	await page.goto("/news/sample-opening-day");
+	const slideshow = page.locator("main > article [data-carousel]").first();
+	await expect(
+		slideshow.getByRole("img", { name: "Members bowling at Hough Green Park" }),
+	).toBeVisible();
+	// Every slide is cropped to the cover frame, the first loaded straight away.
+	const first = slideshow.locator("img").first();
+	await expect(first).toHaveAttribute("width", "1000");
+	await expect(first).toHaveAttribute("height", "563");
+	await expect(first).toHaveAttribute("fetchpriority", "high");
+	await expect(slideshow.locator("img").nth(1)).toHaveAttribute(
+		"loading",
+		"lazy",
+	);
+
+	await expect(slideshow).toContainText("Photo 1 of 2");
+	await slideshow.getByRole("button", { name: "Next photo" }).click();
+	await expect(slideshow).toContainText("Photo 2 of 2");
+	await expect(
+		slideshow.getByRole("img", {
+			name: "A game of bowls in progress on the green",
+		}),
+	).toBeInViewport();
+	// Next from the last goes round to the first.
+	await slideshow.getByRole("button", { name: "Next photo" }).click();
+	await expect(slideshow).toContainText("Photo 1 of 2");
+	await slideshow.getByRole("button", { name: "Previous photo" }).click();
+	await expect(slideshow).toContainText("Photo 2 of 2");
+});
+
+test("photos in a post show between its paragraphs, alone or as a slideshow", async ({
+	page,
+}) => {
+	await page.goto("/news/sample-opening-day");
+	// Prose: the post body, one element per paragraph, list or photo block.
+	const body = page.locator("main > article > div").last().locator("> div");
+	const figure = body.locator("> figure");
+	await expect(
+		figure.getByRole("img", {
+			name: "A game of bowls in progress on the green",
+		}),
+	).toBeVisible();
+	// Shown whole, at its own shape, and resized.
+	await expect(figure.locator("img")).toHaveAttribute("width", "1000");
+	const slideshow = body.locator("> [data-carousel]");
+	await expect(slideshow.locator("img")).toHaveCount(2);
+	await expect(slideshow).toContainText("Photo 1 of 2");
+	const order = await body.evaluate((b) =>
+		[...b.children].map((e) =>
+			e.hasAttribute("data-carousel") ? "slideshow" : e.tagName.toLowerCase(),
+		),
+	);
+	expect(order).toEqual(["p", "figure", "h2", "p", "ul", "slideshow", "p"]);
 });
 
 test("the home page shows the latest three posts", async ({ page }) => {

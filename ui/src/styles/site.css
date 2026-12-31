@@ -45,6 +45,16 @@
 	}
 }
 
+/* A slideshow with its own buttons hides the sideways scrollbar under its
+   photos; without JavaScript the scrollbar stays, as the way to move. */
+@utility scrollbar-none {
+	scrollbar-width: none;
+
+	&::-webkit-scrollbar {
+		display: none;
+	}
+}
+
 @layer base {
 	html {
 		background-color: var(--background);

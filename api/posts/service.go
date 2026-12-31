@@ -69,9 +69,17 @@ func (s *Service) List(ctx context.Context) ([]Post, error) {
 	if err != nil {
 		return nil, fmt.Errorf("list posts: %w", err)
 	}
+	return fromRows(rows)
+}
+
+func fromRows(rows []db.Post) ([]Post, error) {
 	out := make([]Post, 0, len(rows))
 	for _, r := range rows {
-		out = append(out, fromRow(r))
+		p, err := fromRow(r)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, p)
 	}
 	return out, nil
 }
@@ -85,7 +93,7 @@ func (s *Service) Get(ctx context.Context, id string) (Post, error) {
 	if err != nil {
 		return Post{}, fmt.Errorf("get post %s: %w", id, err)
 	}
-	return fromRow(row), nil
+	return fromRow(row)
 }
 
 // Create saves a new draft.
@@ -96,8 +104,8 @@ func (s *Service) Create(ctx context.Context, d Draft, userID string) (Post, err
 	id := s.newID()
 	err := s.store.CreatePost(ctx, db.CreatePostParams{
 		ID: id, Title: d.Title, Description: d.Description, BodyMd: d.BodyMd,
-		CoverImageKey: null(d.CoverImageKey), CoverAlt: null(d.CoverAlt),
-		Now: s.timestamp(), UserID: userID,
+		Covers: CoversJSON(d.Covers),
+		Now:    s.timestamp(), UserID: userID,
 	})
 	if err != nil {
 		return Post{}, fmt.Errorf("create post: %w", err)
@@ -114,7 +122,7 @@ func (s *Service) Update(ctx context.Context, id, version string, d Draft, userI
 	n, err := s.store.UpdatePost(ctx, db.UpdatePostParams{
 		ID: id, ExpectedUpdatedAt: version,
 		Title: d.Title, Description: d.Description, BodyMd: d.BodyMd,
-		CoverImageKey: null(d.CoverImageKey), CoverAlt: null(d.CoverAlt),
+		Covers:      CoversJSON(d.Covers),
 		PublishedAt: null(d.PublishedAt),
 		Now:         s.timestamp(), UserID: userID,
 	})
@@ -234,11 +242,7 @@ func (s *Service) Published(ctx context.Context) ([]Post, error) {
 	if err != nil {
 		return nil, fmt.Errorf("list published posts: %w", err)
 	}
-	out := make([]Post, 0, len(rows))
-	for _, r := range rows {
-		out = append(out, fromRow(r))
-	}
-	return out, nil
+	return fromRows(rows)
 }
 
 func (s *Service) timestamp() string { return formatTime(s.now()) }

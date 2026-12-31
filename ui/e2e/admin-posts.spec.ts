@@ -11,6 +11,7 @@ const posts = [
 		status: "draft",
 		publishedAt: null,
 		updatedAt: "2026-10-29T18:05:00.000000Z",
+		covers: [],
 	},
 	{
 		id: "01LIVE",
@@ -18,8 +19,14 @@ const posts = [
 		status: "published",
 		publishedAt: "2025-04-05T09:00:00.000000Z",
 		updatedAt: "2025-04-05T09:00:00.000000Z",
-		coverImageKey: "posts/01COVER.jpg",
-		coverUrl: "https://storage.test/posts/01COVER.jpg?sig",
+		covers: [
+			{ key: "posts/01COVER.jpg", alt: "The green" },
+			{ key: "posts/01MORE.jpg", alt: "The clubhouse" },
+		],
+		imageUrls: {
+			"posts/01COVER.jpg": "https://storage.test/posts/01COVER.jpg?sig",
+			"posts/01MORE.jpg": "https://storage.test/posts/01MORE.jpg?sig",
+		} as Record<string, string> | undefined,
 	},
 ];
 
@@ -38,8 +45,7 @@ async function stubPost(page: Page) {
 				...post,
 				description: "",
 				bodyMd: "",
-				coverImageKey: null,
-				coverAlt: null,
+				covers: [],
 			},
 		});
 	});
@@ -232,7 +238,7 @@ test("a cover that can't be shown leaves an empty frame, not a broken image", as
 	);
 	// One with the key but no link (the API couldn't sign one), one whose link won't load.
 	await openList(page, [
-		{ ...posts[1], id: "a", title: "No link", coverUrl: undefined },
+		{ ...posts[1], id: "a", title: "No link", imageUrls: undefined },
 		{ ...posts[1], id: "b", title: "Link fails" },
 	]);
 	const rows = page.getByRole("list", { name: "Posts" }).getByRole("listitem");
