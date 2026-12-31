@@ -134,6 +134,18 @@ describe("photos", () => {
 		]);
 	});
 
+	// Its link only lasts an hour, so it can't be written into the page.
+	test("an uploaded photo outside a photo block is dropped, not linked", async () => {
+		const html = await renderPost(
+			"- item one\n\n  ![A](posts/a.jpg)\n\n> q\n>\n> ![B](posts/b.jpg)\n\nText ![C](posts/c.jpg) here.\n\n[![D](posts/a.jpg)](https://example.org)",
+			{ images },
+		);
+		assert.doesNotMatch(html, /storage\.googleapis\.com/);
+		assert.doesNotMatch(html, /<img/);
+		assert.match(html, /item one/);
+		assert.match(html, /Text {2}here\./);
+	});
+
 	test("old images from elsewhere stay as they were", async () => {
 		const html = await renderPost("![Old](https://example.org/old.jpg)", {
 			images,

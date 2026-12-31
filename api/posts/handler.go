@@ -6,6 +6,8 @@ import (
 	"errors"
 	"log/slog"
 	"net/http"
+
+	"golang.org/x/sync/errgroup"
 )
 
 // maxRequestBody caps a post save; the body text limit is far below it.
@@ -42,8 +44,24 @@ func (h *Handler) List(w http.ResponseWriter, r *http.Request) {
 		h.fail(w, err)
 		return
 	}
-	for i := range ps {
-		h.linkImages(r, &ps[i])
+	// The list only shows each post's first cover, so only those are signed.
+	var keys []string
+	for _, p := range ps {
+		if len(p.Covers) > 0 {
+			keys = append(keys, p.Covers[0].Key)
+		}
+	}
+	urls, err := h.signAll(r.Context(), keys)
+	if err != nil {
+		h.logger.Error("signing cover links", "err", err)
+	}
+	for i, p := range ps {
+		if len(p.Covers) == 0 {
+			continue
+		}
+		if url, ok := urls[p.Covers[0].Key]; ok {
+			ps[i].ImageURLs = map[string]string{p.Covers[0].Key: url}
+		}
 	}
 	w.Header().Set("Cache-Control", "no-store")
 	writeJSON(w, http.StatusOK, map[string][]Post{"posts": ps})
@@ -163,17 +181,40 @@ func (h *Handler) respondChanged(w http.ResponseWriter, r *http.Request, p *Post
 // can't be signed goes out without one: an admin can still edit the post,
 // just without seeing that picture.
 func (h *Handler) linkImages(r *http.Request, p *Post) {
-	for _, key := range p.Keys() {
-		url, err := h.images.SignedReadURL(r.Context(), key)
-		if err != nil {
-			h.logger.Error("signing image link", "err", err, "post", p.ID, "key", key)
-			continue
-		}
-		if p.ImageURLs == nil {
-			p.ImageURLs = map[string]string{}
-		}
-		p.ImageURLs[key] = url
+	urls, err := h.signAll(r.Context(), p.Keys())
+	if err != nil {
+		h.logger.Error("signing image links", "err", err, "post", p.ID)
 	}
+	if len(urls) > 0 {
+		p.ImageURLs = urls
+	}
+}
+
+// maxSigning is how many links are signed at once. On Cloud Run each is a
+// round trip to the IAM Credentials API, and a post can have 60 photos.
+const maxSigning = 8
+
+// signAll signs a link to each key, several at once. A key that fails is
+// left out of the map, and its error is in the one returned.
+func (h *Handler) signAll(ctx context.Context, keys []string) (map[string]string, error) {
+	urls := make([]string, len(keys))
+	errs := make([]error, len(keys))
+	var g errgroup.Group
+	g.SetLimit(maxSigning)
+	for i, key := range keys {
+		g.Go(func() error {
+			urls[i], errs[i] = h.images.SignedReadURL(ctx, key)
+			return nil
+		})
+	}
+	_ = g.Wait() // the goroutines never return an error; errs holds them
+	out := make(map[string]string, len(keys))
+	for i, key := range keys {
+		if errs[i] == nil {
+			out[key] = urls[i]
+		}
+	}
+	return out, errors.Join(errs...)
 }
 
 // PublicPost is a published post as the site build reads it.
@@ -198,6 +239,17 @@ func (h *Handler) Published(w http.ResponseWriter, r *http.Request) {
 		h.fail(w, err)
 		return
 	}
+	var keys []string
+	for _, p := range ps {
+		keys = append(keys, p.Keys()...)
+	}
+	// Failing the whole list is safer than a build quietly dropping images:
+	// a failed build leaves the current site up.
+	urls, err := h.signAll(r.Context(), keys)
+	if err != nil {
+		h.fail(w, err)
+		return
+	}
 	out := make([]PublicPost, 0, len(ps))
 	for _, p := range ps {
 		pp := PublicPost{
@@ -211,14 +263,7 @@ func (h *Handler) Published(w http.ResponseWriter, r *http.Request) {
 			pp.PublishedAt = *p.PublishedAt
 		}
 		for _, key := range p.Keys() {
-			// Failing the whole list is safer than a build quietly dropping
-			// images: a failed build leaves the current site up.
-			url, err := h.images.SignedReadURL(r.Context(), key)
-			if err != nil {
-				h.fail(w, err)
-				return
-			}
-			pp.Images[key] = url
+			pp.Images[key] = urls[key]
 		}
 		out = append(out, pp)
 	}

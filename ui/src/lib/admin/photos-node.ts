@@ -32,7 +32,7 @@ export interface PhotosOptions {
 declare module "@tiptap/core" {
 	interface Commands<ReturnType> {
 		photos: {
-			/** Puts a block of photos at the cursor. */
+			/** Puts a block of photos after the part of the post the cursor is in. */
 			insertPhotos: (photos: Photo[]) => ReturnType;
 		};
 	}
@@ -79,9 +79,21 @@ const isPhotos = (value: unknown): value is Photo[] =>
 			typeof p.alt === "string",
 	);
 
+/**
+ * The post itself: blocks, and photo blocks between them. Photos aren't in
+ * the "block" group, so they can't go inside a list or a quote, where the
+ * site couldn't show them as a photo block (src/lib/markdown.ts).
+ */
+export const PostDocument = Node.create({
+	name: "doc",
+	topNode: true,
+	content: "(block | photos)+",
+	renderMarkdown: (node, h) =>
+		node.content ? h.renderChildren(node.content, "\n\n") : "",
+});
+
 export const Photos = Node.create<PhotosOptions>({
 	name: "photos",
-	group: "block",
 	atom: true,
 	selectable: true,
 	draggable: false,
@@ -141,10 +153,18 @@ export const Photos = Node.create<PhotosOptions>({
 
 	addCommands() {
 		return {
+			// After the top-level block the cursor is in: photos never go
+			// inside a paragraph, list or quote.
 			insertPhotos:
 				(photos) =>
-				({ commands }) =>
-					commands.insertContent({ type: this.name, attrs: { photos } }),
+				({ state, commands }) => {
+					const { $to } = state.selection;
+					const at = $to.depth === 0 ? $to.pos : $to.after(1);
+					return commands.insertContentAt(at, {
+						type: this.name,
+						attrs: { photos },
+					});
+				},
 		};
 	},
 
@@ -188,6 +208,7 @@ export const Photos = Node.create<PhotosOptions>({
 			showKind(node.attrs.photos.length);
 			const unregister = view.register(list);
 
+			let gone = false;
 			const onFile = async () => {
 				const files = [...(file.files ?? [])];
 				file.value = "";
@@ -195,7 +216,11 @@ export const Photos = Node.create<PhotosOptions>({
 				file.disabled = true;
 				try {
 					const added = await view.upload(files, status);
-					if (added.length) list.add(added);
+					if (!added.length || editor.isDestroyed) return;
+					// The block may have been deleted while they uploaded: then
+					// they go in a new block rather than being lost.
+					if (gone) editor.commands.insertPhotos(added);
+					else list.add(added);
 				} finally {
 					file.disabled = false;
 				}
@@ -223,6 +248,7 @@ export const Photos = Node.create<PhotosOptions>({
 					Boolean(event.target.closest("input, button, label")),
 				ignoreMutation: () => true,
 				destroy() {
+					gone = true;
 					file.removeEventListener("change", onFile);
 					unregister();
 				},

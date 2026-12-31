@@ -7,7 +7,8 @@ import (
 	"github.com/pressly/goose/v3"
 )
 
-// Migration 3 turns each post's one cover into a list, and back.
+// Migration 3 copies each post's one cover into a list, keeping the old
+// columns for the code still running, and back.
 func TestCoversMigration(t *testing.T) {
 	conn, err := Open("file:"+filepath.Join(t.TempDir(), "test.db"), "")
 	if err != nil {
@@ -52,17 +53,19 @@ func TestCoversMigration(t *testing.T) {
 		}
 	}
 
-	if _, err := conn.ExecContext(ctx, `UPDATE posts SET covers = '[{"key":"posts/a.jpg","alt":"A"},{"key":"posts/c.jpg","alt":"C"}]' WHERE id = 'with'`); err != nil {
-		t.Fatal(err)
+	// The old columns stay, untouched, for the API revision still running.
+	var oldKey string
+	if err := conn.QueryRowContext(ctx, "SELECT cover_image_key FROM posts WHERE id = 'with'").Scan(&oldKey); err != nil {
+		t.Fatalf("old column gone after migrating up: %v", err)
 	}
+	if oldKey != "posts/a.jpg" {
+		t.Errorf("old cover_image_key = %s, want it unchanged", oldKey)
+	}
+
 	if _, err := provider.DownTo(ctx, 2); err != nil {
 		t.Fatal(err)
 	}
-	var key, alt string
-	if err := conn.QueryRowContext(ctx, "SELECT cover_image_key, cover_alt FROM posts WHERE id = 'with'").Scan(&key, &alt); err != nil {
-		t.Fatal(err)
-	}
-	if key != "posts/a.jpg" || alt != "A" {
-		t.Errorf("down: cover = %s (%s), want the first photo", key, alt)
+	if _, err := conn.ExecContext(ctx, "SELECT covers FROM posts"); err == nil {
+		t.Error("down: covers column still there")
 	}
 }

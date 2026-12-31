@@ -408,7 +408,10 @@ func TestAdminResponsesLinkThePhotos(t *testing.T) {
 	for _, p := range list {
 		byTitle[p.Title] = p
 	}
-	linked("list", byTitle["With photos"])
+	// The list only shows the first cover, so it only links that.
+	if diff := cmp.Diff(map[string]string{"posts/2026/04/x.jpg": cover}, byTitle["With photos"].ImageURLs); diff != "" {
+		t.Errorf("list: imageUrls (-want +got):\n%s", diff)
+	}
 	if got := byTitle["No photos"].ImageURLs; got != nil {
 		t.Errorf("list: a post without photos has imageUrls %v", got)
 	}

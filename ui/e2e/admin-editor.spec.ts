@@ -612,6 +612,43 @@ test("Photos in the toolbar adds photos where the cursor is, each described", as
 		.toBe("We opened the green.\n\n## How it went\n\nIt was **sunny**.");
 });
 
+// The site can only show a photo block between the post's other parts.
+test("photos added in a list go after it, never inside it", async ({
+	page,
+}) => {
+	await stubAuth0(page);
+	const saves = await stubApi(page);
+	// Reads only: saves go on to stubApi, which records them.
+	await page.route(`${api}/01LIVE`, (route) =>
+		route.request().method() !== "GET"
+			? route.fallback()
+			: route.fulfill({
+					headers: { ...cors, ETag: '"01LIVE-v1"' },
+					json: {
+						...stored,
+						bodyMd: "- Bring flat shoes\n- Bring a jumper\n\nSee you there.",
+					},
+				}),
+	);
+	await openPost(page);
+	await editor(page).getByText("Bring flat shoes").click({ delay: 100 });
+
+	const chooser = page.waitForEvent("filechooser");
+	await page.getByRole("button", { name: "Photos", exact: true }).click();
+	await (await chooser).setFiles([png2("a.png")]);
+	await expect(
+		editor(page)
+			.getByRole("list", { name: "Photos" })
+			.getByLabel("Describe the photo"),
+	).toBeFocused();
+	await page.keyboard.type("The green");
+	await expect
+		.poll(() => saves.at(-1)?.body.bodyMd)
+		.toBe(
+			"- Bring flat shoes\n- Bring a jumper\n\n![The green](posts/2026/10/01UP.jpg)\n\nSee you there.",
+		);
+});
+
 test("a post's photos open with their descriptions", async ({ page }) => {
 	await stubAuth0(page);
 	await stubApi(page);

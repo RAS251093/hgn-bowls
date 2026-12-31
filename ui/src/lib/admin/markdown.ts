@@ -6,12 +6,14 @@ import type { AnyExtension, JSONContent } from "@tiptap/core";
 import { MarkdownManager } from "@tiptap/markdown";
 import StarterKit from "@tiptap/starter-kit";
 import { youtubeVideo } from "../youtube.ts";
-import { Photos, type PhotosViewOptions } from "./photos-node.ts";
+import { Photos, type PhotosViewOptions, PostDocument } from "./photos-node.ts";
 
 /** photos shows photo blocks in the editor; leave it out to only read and write Markdown. */
 export function editorExtensions(photos?: PhotosViewOptions): AnyExtension[] {
 	return [
+		PostDocument, // instead of StarterKit's, so photos can sit between blocks
 		StarterKit.configure({
+			document: false,
 			heading: { levels: [2, 3] }, // the post title is the page's h1
 			code: false,
 			codeBlock: false,

@@ -52,49 +52,59 @@ const isBlank = (node: RootContent | ElementContent) =>
 	node.type === "text" && !node.value.trim();
 
 /**
- * After sanitising: each uploaded photo gets its link, and a paragraph of
- * nothing but uploaded photos becomes a photo block (figure[data-photos]).
- * A photo with no link (the API couldn't give one) can't be shown, so it's
- * dropped rather than left as a broken image.
+ * After sanitising: a top-level paragraph of nothing but uploaded photos
+ * becomes a photo block (figure[data-photos]), and its photos get their
+ * links, for the page to resize with Picture. An uploaded photo anywhere
+ * else (in a list, a quote or a sentence) is dropped: its link only lasts
+ * an hour, so it can't be written into the page. So is a photo the API
+ * gave no link for, rather than shown broken.
  */
 function rehypePhotos({ images }: { images: Record<string, string> }) {
-	const link = (node: Root | Element) => {
+	const dropUploads = (node: Root | Element) => {
 		node.children = node.children.filter((child) => {
 			if (child.type !== "element") return true;
-			if (child.tagName === "img" && uploaded(child.properties.src)) {
-				const url = images[child.properties.src];
-				if (!url) return false;
-				child.properties.src = url;
-			}
-			link(child);
+			if (child.tagName === "img" && uploaded(child.properties.src))
+				return false;
+			dropUploads(child);
 			return true;
 		}) as typeof node.children;
 	};
 	return (tree: Root) => {
-		tree.children = tree.children.map((node) => {
-			if (node.type !== "element" || node.tagName !== "p") return node;
+		tree.children = tree.children.flatMap((node): RootContent[] => {
+			if (node.type !== "element") return [node];
 			const kids = node.children.filter(
 				(c) => !isBlank(c) && !(c.type === "element" && c.tagName === "br"),
 			);
-			const photos = kids.every(
-				(c) =>
-					c.type === "element" &&
-					c.tagName === "img" &&
-					uploaded(c.properties.src),
-			);
-			if (!kids.length || !photos) return node;
-			return {
-				type: "element",
-				tagName: "figure",
-				properties: { dataPhotos: "" },
-				children: kids,
-			} satisfies Element;
+			const photos =
+				node.tagName === "p" &&
+				kids.length > 0 &&
+				kids.every(
+					(c) =>
+						c.type === "element" &&
+						c.tagName === "img" &&
+						uploaded(c.properties.src),
+				);
+			if (!photos) {
+				dropUploads(node);
+				return [node];
+			}
+			const linked = kids.flatMap((img) => {
+				if (img.type !== "element") return [];
+				const url = images[String(img.properties.src)];
+				return url
+					? [{ ...img, properties: { ...img.properties, src: url } }]
+					: [];
+			});
+			if (!linked.length) return [];
+			return [
+				{
+					type: "element",
+					tagName: "figure",
+					properties: { dataPhotos: "" },
+					children: linked,
+				},
+			];
 		});
-		link(tree);
-		// A block whose every photo was dropped is left empty: remove it.
-		tree.children = tree.children.filter(
-			(node) => !(photoBlock(node) && !node.children.length),
-		);
 	};
 }
 

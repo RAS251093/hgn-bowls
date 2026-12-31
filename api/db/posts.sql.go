@@ -11,7 +11,7 @@ import (
 )
 
 const allPosts = `-- name: AllPosts :many
-SELECT id, slug, title, description, body_md, status, published_at, created_at, updated_at, created_by, updated_by, deleted_at, covers FROM posts ORDER BY created_at, id
+SELECT id, slug, title, description, body_md, cover_image_key, cover_alt, status, published_at, created_at, updated_at, created_by, updated_by, deleted_at, covers FROM posts ORDER BY created_at, id
 `
 
 // Every post, deleted ones included, for backups.
@@ -30,6 +30,8 @@ func (q *Queries) AllPosts(ctx context.Context) ([]Post, error) {
 			&i.Title,
 			&i.Description,
 			&i.BodyMd,
+			&i.CoverImageKey,
+			&i.CoverAlt,
 			&i.Status,
 			&i.PublishedAt,
 			&i.CreatedAt,
@@ -97,7 +99,7 @@ func (q *Queries) CreatePost(ctx context.Context, arg CreatePostParams) error {
 }
 
 const getPost = `-- name: GetPost :one
-SELECT id, slug, title, description, body_md, status, published_at, created_at, updated_at, created_by, updated_by, deleted_at, covers FROM posts WHERE id = ?1 AND deleted_at IS NULL
+SELECT id, slug, title, description, body_md, cover_image_key, cover_alt, status, published_at, created_at, updated_at, created_by, updated_by, deleted_at, covers FROM posts WHERE id = ?1 AND deleted_at IS NULL
 `
 
 func (q *Queries) GetPost(ctx context.Context, id string) (Post, error) {
@@ -109,6 +111,8 @@ func (q *Queries) GetPost(ctx context.Context, id string) (Post, error) {
 		&i.Title,
 		&i.Description,
 		&i.BodyMd,
+		&i.CoverImageKey,
+		&i.CoverAlt,
 		&i.Status,
 		&i.PublishedAt,
 		&i.CreatedAt,
@@ -165,7 +169,7 @@ func (q *Queries) ImportPost(ctx context.Context, arg ImportPostParams) (int64, 
 }
 
 const listPosts = `-- name: ListPosts :many
-SELECT id, slug, title, description, body_md, status, published_at, created_at, updated_at, created_by, updated_by, deleted_at, covers FROM posts WHERE deleted_at IS NULL ORDER BY updated_at DESC
+SELECT id, slug, title, description, body_md, cover_image_key, cover_alt, status, published_at, created_at, updated_at, created_by, updated_by, deleted_at, covers FROM posts WHERE deleted_at IS NULL ORDER BY updated_at DESC
 `
 
 func (q *Queries) ListPosts(ctx context.Context) ([]Post, error) {
@@ -183,6 +187,8 @@ func (q *Queries) ListPosts(ctx context.Context) ([]Post, error) {
 			&i.Title,
 			&i.Description,
 			&i.BodyMd,
+			&i.CoverImageKey,
+			&i.CoverAlt,
 			&i.Status,
 			&i.PublishedAt,
 			&i.CreatedAt,
@@ -206,7 +212,7 @@ func (q *Queries) ListPosts(ctx context.Context) ([]Post, error) {
 }
 
 const listPublishedPosts = `-- name: ListPublishedPosts :many
-SELECT id, slug, title, description, body_md, status, published_at, created_at, updated_at, created_by, updated_by, deleted_at, covers FROM posts
+SELECT id, slug, title, description, body_md, cover_image_key, cover_alt, status, published_at, created_at, updated_at, created_by, updated_by, deleted_at, covers FROM posts
 WHERE status = 'published' AND deleted_at IS NULL
 ORDER BY published_at DESC
 `
@@ -226,6 +232,8 @@ func (q *Queries) ListPublishedPosts(ctx context.Context) ([]Post, error) {
 			&i.Title,
 			&i.Description,
 			&i.BodyMd,
+			&i.CoverImageKey,
+			&i.CoverAlt,
 			&i.Status,
 			&i.PublishedAt,
 			&i.CreatedAt,

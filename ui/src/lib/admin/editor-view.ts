@@ -201,7 +201,12 @@ export async function openEditor(
 	const showErrors = (errors: FieldErrors) => {
 		fieldError(title, titleTouched ? errors.title : undefined);
 		fieldError(description, errors.description);
-		const body = showPhotoProblems ? errors.bodyMd : undefined;
+		// A missing description shows beside its photo until publishing is
+		// held back; anything else (the post is too long) shows at once.
+		const body =
+			showPhotoProblems || !errors.bodyMd?.startsWith("Describe ")
+				? errors.bodyMd
+				: undefined;
 		bodyError.textContent = body ?? "";
 		bodyError.hidden = !body;
 		el("#post-body", view).toggleAttribute("aria-invalid", Boolean(body));
@@ -260,10 +265,13 @@ export async function openEditor(
 	const invalidMessage = (fields: FieldErrors) => {
 		if (isNew && fields.title === "Add a headline")
 			return "Add a headline to save";
-		const photosOnly = Object.keys(fields).every(
-			(f) => f === "covers" || f === "bodyMd",
+		// Only when every problem is a missing description: a description
+		// that's too long, or a post that's too long, is something else.
+		const describeOnly = Object.entries(fields).every(
+			([f, message]) =>
+				(f === "covers" || f === "bodyMd") && message?.startsWith("Describe "),
 		);
-		if (photosOnly) return "Describe every photo to save";
+		if (describeOnly) return "Describe every photo to save";
 		return "Not saved. Check the highlighted fields.";
 	};
 
@@ -504,8 +512,11 @@ function toolbar(
 		if (!files.length) return;
 		const photos = await upload(files, photoStatus, room());
 		const [first] = photos;
-		if (!first) return;
-		editor.chain().focus().insertPhotos(photos).run();
+		// The admin may have left the post while it uploaded.
+		if (!first || editor.isDestroyed) return;
+		// No focus() on the editor: it hands focus back to the text a moment
+		// later, taking it from the description field below.
+		editor.commands.insertPhotos(photos);
 		// Straight to describing the first new photo.
 		view
 			.querySelector<HTMLInputElement>(
